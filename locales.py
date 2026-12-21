@@ -31,9 +31,22 @@ EN = {
     "invite_only": "CURIO is open by invitation for now. Ask the team for a link and open it to join.",
     "ask_reason": "Thanks for being honest! What went wrong?",
     "limit_all": "So many people are here today that I've run out of energy 🔋 Come back tomorrow!",
-    "streak": "🔥 Days in a row: {days}. Keep it going!",
     "digest": "🌙 CURIO today\n\nPeople: {people} (new: {joined})\nSessions: {sessions}\nMessages: {messages}\nAverage rating: {rating} (ratings: {rated})\nAI failures: {failures}\nAI replies, admins included: {replies} of {limit}",
     "limit_alert": "⚠️ CURIO has used all {limit} AI replies for today. It will answer again after midnight, Almaty time. To raise the limit, change TOTAL_DAILY_LIMIT.",
+    "badges": {"first": "🌱 First step: first session", "sessions10": "💬 Regular: 10 sessions", "streak3": "🔥 Warmed up: 3 days in a row", "streak7": "🚀 Unstoppable: 7 days in a row", "challenges5": "⚡ Challenger: 5 challenges", "moods5": "🧭 Explorer: all 5 moods"},
+    "streak": "🔥 Days in a row: {days}. Keep it going!",
+    "streak_first": "🔥 Day 1 of your streak. Come back tomorrow to make it 2!",
+    "new_badge": "🏅 New badge!\n{badges}",
+    "progress": "📈 Your progress\n\n🔥 Days in a row: {streak} (best: {best})\n💬 Sessions: {sessions}\n⚡ Challenges: {challenges}\n\nBadges ({have}/{all}):\n{badges}",
+    "remind_offer": "Want a nudge once a day at {hour}:00 if you haven't dropped by? For that I need to store your Telegram ID. Turning reminders off erases it.",
+    "remind_yes": "🔔 Remind me",
+    "remind_off": "🔕 Turn off reminders",
+    "remind_on_done": "Done! I'll write at {hour}:00 on days you haven't been here. To turn it off, send /remind.",
+    "remind_off_done": "Reminders are off, and your Telegram ID is erased.",
+    "remind_status": "Reminders are on: once a day at {hour}:00 if you haven't been here.",
+    "reminder": "Bored yet? 👀 Today's challenge is waiting.",
+    "reminder_streak": "🔥 Your streak is {days}, and it ends at midnight. Five minutes is enough!",
+    "reminder_last": "You seem busy, so I won't remind you any more. To turn reminders back on, send /remind.",
     "providers": {
         "gemini": "Google Gemini; on its free tier Google may use the messages to improve its products",
         "claude": "Anthropic's Claude",
@@ -93,6 +106,8 @@ If you go quiet for {idle} minutes, I end the session myself.
 COMMANDS
 /start: begin
 /challenge: challenge of the day
+/me: your streak and badges
+/remind: daily reminder on or off
 /language: change the language
 /interests: change what you're into
 /help: this message
@@ -100,10 +115,11 @@ COMMANDS
 /delete: erase all your data
 
 PRIVACY
-I save button presses, message counts, ratings and your language under an anonymous ID. I don't save your name or your messages. The AI service does receive your messages to write replies, so keep private things private.
+I save button presses, message counts, ratings and your language under an anonymous ID. I don't save your name or your messages. If you turn on reminders, I also store your Telegram ID until you turn them off. The AI service does receive your messages to write replies, so keep private things private.
 
 I can get facts wrong. If something matters, double-check it.""",
     "commands": {
+        "me": "Your streak and badges", "remind": "Daily reminder",
         "challenge": "Challenge of the day",
         "start": "Begin", "language": "Change the language", "interests": "Change your interests",
         "help": "How CURIO works", "delete": "Erase your data",
@@ -132,9 +148,22 @@ RU = {
     "invite_only": "Пока в CURIO можно попасть только по приглашению. Попроси ссылку у команды и открой её.",
     "ask_reason": "Спасибо за честность! Что было не так?",
     "limit_all": "Сегодня столько гостей, что у меня кончились силы 🔋 Приходи завтра!",
-    "streak": "🔥 Дней подряд: {days}. Так держать!",
     "digest": "🌙 CURIO за сегодня\n\nЛюдей: {people} (новых: {joined})\nСессий: {sessions}\nСообщений: {messages}\nСредняя оценка: {rating} (оценок: {rated})\nСбоев ИИ: {failures}\nОтветов ИИ, включая админов: {replies} из {limit}",
     "limit_alert": "⚠️ CURIO израсходовал все ответы ИИ на сегодня ({limit}). Снова заработает после полуночи по Алматы. Поднять лимит: TOTAL_DAILY_LIMIT.",
+    "badges": {"first": "🌱 Первый шаг: первая сессия", "sessions10": "💬 Свой человек: 10 сессий", "streak3": "🔥 Разогрев: 3 дня подряд", "streak7": "🚀 Не остановить: 7 дней подряд", "challenges5": "⚡ Челленджер: 5 челленджей", "moods5": "🧭 Исследователь: все 5 настроений"},
+    "streak": "🔥 Дней подряд: {days}. Так держать!",
+    "streak_first": "🔥 Первый день серии. Заходи завтра, будет второй!",
+    "new_badge": "🏅 Новое достижение!\n{badges}",
+    "progress": "📈 Твой прогресс\n\n🔥 Дней подряд: {streak} (рекорд: {best})\n💬 Сессий: {sessions}\n⚡ Челленджей: {challenges}\n\nДостижения ({have}/{all}):\n{badges}",
+    "remind_offer": "Напоминать о себе раз в день в {hour}:00, если тебя ещё не было? Для этого мне нужно хранить твой Telegram ID. Выключишь напоминания — я его удалю.",
+    "remind_yes": "🔔 Напоминай",
+    "remind_off": "🔕 Выключить напоминания",
+    "remind_on_done": "Готово! Напишу в {hour}:00 в те дни, когда тебя ещё не было. Выключить: /remind.",
+    "remind_off_done": "Напоминания выключены, твой Telegram ID удалён.",
+    "remind_status": "Напоминания включены: раз в день в {hour}:00, если тебя ещё не было.",
+    "reminder": "Ещё не скучно? 👀 Челлендж дня уже ждёт.",
+    "reminder_streak": "🔥 Дней подряд: {days}, и серия сгорит в полночь. Хватит и пяти минут!",
+    "reminder_last": "Похоже, тебе не до меня, поэтому больше не напоминаю. Включить снова: /remind.",
     "providers": {
         "gemini": "Google Gemini; на бесплатном тарифе Google может использовать сообщения для улучшения своих продуктов",
         "claude": "Claude от Anthropic",
@@ -194,6 +223,8 @@ RU = {
 КОМАНДЫ
 /start: начать
 /challenge: челлендж дня
+/me: серия и достижения
+/remind: включить или выключить напоминание
 /language: сменить язык
 /interests: изменить интересы
 /help: эта справка
@@ -201,10 +232,11 @@ RU = {
 /delete: удалить все твои данные
 
 ПРИВАТНОСТЬ
-Я сохраняю нажатия кнопок, число сообщений, оценки и язык под анонимным номером. Имя и тексты сообщений не сохраняю. Но сервис ИИ получает твои сообщения, чтобы написать ответ, поэтому личное лучше не писать.
+Я сохраняю нажатия кнопок, число сообщений, оценки и язык под анонимным номером. Имя и тексты сообщений не сохраняю. Если включишь напоминания, я храню ещё и твой Telegram ID, пока ты их не выключишь. Сервис ИИ получает твои сообщения, чтобы написать ответ, поэтому личное лучше не писать.
 
 Я могу ошибаться в фактах. Если что-то важно, перепроверь.""",
     "commands": {
+        "me": "Серия и достижения", "remind": "Ежедневное напоминание",
         "challenge": "Челлендж дня",
         "start": "Начать", "language": "Сменить язык", "interests": "Изменить интересы",
         "help": "Как работает CURIO", "delete": "Удалить мои данные",
@@ -233,9 +265,22 @@ KK = {
     "invite_only": "Әзірге CURIO-ға тек шақыру арқылы қосылуға болады. Командадан сілтеме сұрап, соны аш.",
     "ask_reason": "Шыныңды айтқаның үшін рақмет! Не ұнамады?",
     "limit_all": "Бүгін қонақ көп болып, күшім таусылды 🔋 Ертең кел!",
-    "streak": "🔥 Қатарынан күн саны: {days}. Осылай жалғастыр!",
     "digest": "🌙 CURIO бүгін\n\nАдам: {people} (жаңа: {joined})\nСессия: {sessions}\nХабарлама: {messages}\nОрташа баға: {rating} (баға саны: {rated})\nЖИ қателері: {failures}\nЖИ жауаптары, админдермен бірге: {replies} / {limit}",
     "limit_alert": "⚠️ CURIO бүгінгі ЖИ жауаптарының бәрін жұмсады ({limit}). Алматы уақытымен түн ортасынан кейін қайта жауап береді. Лимитті көтеру: TOTAL_DAILY_LIMIT.",
+    "badges": {"first": "🌱 Алғашқы қадам: бірінші сессия", "sessions10": "💬 Өз адамымыз: 10 сессия", "streak3": "🔥 Қыздыру: қатарынан 3 күн", "streak7": "🚀 Тоқтату мүмкін емес: қатарынан 7 күн", "challenges5": "⚡ Челленджер: 5 челлендж", "moods5": "🧭 Зерттеуші: барлық 5 көңіл күй"},
+    "streak": "🔥 Қатарынан күн саны: {days}. Осылай жалғастыр!",
+    "streak_first": "🔥 Серияңның бірінші күні. Ертең кел, екінші күн болады!",
+    "new_badge": "🏅 Жаңа жетістік!\n{badges}",
+    "progress": "📈 Сенің жетістіктерің\n\n🔥 Қатарынан күн саны: {streak} (рекорд: {best})\n💬 Сессия: {sessions}\n⚡ Челлендж: {challenges}\n\nЖетістіктер ({have}/{all}):\n{badges}",
+    "remind_offer": "Ол күні әлі кірмеген болсаң, сағат {hour}:00-де бір рет еске салайын ба? Ол үшін Telegram ID-іңді сақтауым керек. Еске салуды өшірсең, оны жоямын.",
+    "remind_yes": "🔔 Еске сал",
+    "remind_off": "🔕 Еске салуды өшіру",
+    "remind_on_done": "Дайын! Сен кірмеген күндері сағат {hour}:00-де жазамын. Өшіру үшін: /remind.",
+    "remind_off_done": "Еске салу өшірілді, Telegram ID-ің жойылды.",
+    "remind_status": "Еске салу қосулы: әлі кірмеген болсаң, күніне бір рет сағат {hour}:00-де.",
+    "reminder": "Ішің пыспады ма? 👀 Күн челленджі күтіп тұр.",
+    "reminder_streak": "🔥 Қатарынан күн саны: {days}, серия түн ортасында үзіледі. Бес минут та жетеді!",
+    "reminder_last": "Уақытың жоқ сияқты, сондықтан енді еске салмаймын. Қайта қосу үшін: /remind.",
     "providers": {
         "gemini": "Google Gemini; тегін тарифте Google хабарламаларды өз өнімдерін жақсарту үшін пайдалануы мүмкін",
         "claude": "Anthropic компаниясының Claude моделі",
@@ -295,6 +340,8 @@ KK = {
 КОМАНДАЛАР
 /start: бастау
 /challenge: күн челленджі
+/me: серия мен жетістіктер
+/remind: еске салуды қосу немесе өшіру
 /language: тілді өзгерту
 /interests: қызығушылықтарды өзгерту
 /help: осы анықтама
@@ -302,10 +349,11 @@ KK = {
 /delete: барлық деректеріңді жою
 
 ҚҰПИЯЛЫЛЫҚ
-Батырма басуларын, хабарлама санын, бағалар мен тілді анонимді нөмірмен сақтаймын. Атың мен хабарламаларыңды сақтамаймын. Бірақ ЖИ сервисі жауап жазу үшін хабарламаларыңды алады, сондықтан жеке нәрсе жазбаған дұрыс.
+Батырма басуларын, хабарлама санын, бағалар мен тілді анонимді нөмірмен сақтаймын. Атың мен хабарламаларыңды сақтамаймын. Еске салуды қоссаң, оны өшіргенше Telegram ID-іңді де сақтаймын. ЖИ сервисі жауап жазу үшін хабарламаларыңды алады, сондықтан жеке нәрсе жазбаған дұрыс.
 
 Мен фактілерден қателесуім мүмкін. Маңызды нәрсені қайта тексер.""",
     "commands": {
+        "me": "Серия мен жетістіктер", "remind": "Күнделікті еске салу",
         "challenge": "Күн челленджі",
         "start": "Бастау", "language": "Тілді өзгерту", "interests": "Қызығушылықтарды өзгерту",
         "help": "CURIO қалай жұмыс істейді", "delete": "Деректерімді жою",

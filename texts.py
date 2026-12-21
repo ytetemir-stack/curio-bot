@@ -93,6 +93,14 @@ def delete_kb(lang: str):
     return _inline([(tr(lang, "delete_yes"), "del:yes"), (tr(lang, "delete_no"), "del:no")])
 
 
+def remind_kb(lang: str, enabled: bool):
+    return _inline([(tr(lang, "remind_off"), "remind:off") if enabled else (tr(lang, "remind_yes"), "remind:on")])
+
+
+def challenge_kb(lang: str):
+    return _inline([(tr(lang, "challenge"), "challenge")], [(tr(lang, "remind_off"), "remind:off")])
+
+
 def _verdict(part: int, whole: int, success: int, iterate: int) -> str:
     if not whole:
         return "no data yet"

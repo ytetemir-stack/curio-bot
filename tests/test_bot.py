@@ -145,7 +145,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
             await self.tap(f"rate:{sid}:5", user)
             self.assertEqual(self.sent()[-1], texts["ask_replaced"])
             await self.tap(f"repl:{sid}:yes", user)
-            self.assertEqual(self.sent()[-1], texts["thanks"])
+            self.assertTrue(self.sent()[-1].startswith(texts["thanks"]))
 
     async def test_language_is_not_saved_before_consent(self):
         await self.say("/start")
@@ -206,7 +206,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.join()
         await self.say("hi")
         await self.tap("del:yes")
-        for table in ("users", "sessions", "events"):
+        for table in ("users", "sessions", "events", "badges", "reminders"):
             self.assertEqual(self.db.con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
     async def test_cannot_rate_someone_elses_session(self):
@@ -289,9 +289,68 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         for data in ("fin:1", "rate:1:5", "repl:1:yes"):
             await self.tap(data)
         self.assertIn("Days in a row: 2", self.sent()[-1])
+        self.assertNotIn("badge", self.sent()[-1])  # nothing was written in that session
         self.service.config = replace(self.service.config, streaks=False)
         await self.say("/challenge")
         self.assertEqual(len(self.ai.seen), 1)
+
+    async def test_badges_progress_and_reminder_offer(self):
+        await self.join()
+        for sid in (1, 2):
+            await self.say("hi")
+            for data in (f"fin:{sid}", f"rate:{sid}:5", f"repl:{sid}:yes"):
+                await self.tap(data)
+        self.assertEqual(sum("New badge" in x for x in self.sent()), 1)
+        self.assertEqual(sum("nudge" in x for x in self.sent()), 1)
+        await self.say("/me")
+        self.assertIn("Sessions: 2", self.sent()[-1])
+        self.assertIn("Badges (1/6)", self.sent()[-1])
+        self.assertIn("🔒 Unstoppable", self.sent()[-1])
+
+    def test_streak_survives_until_midnight(self):
+        def on(*days):
+            self.db.con.execute("DELETE FROM events")
+            for day in days:
+                self.db.con.execute("INSERT INTO events(ts,uid,type) VALUES(?,'u','message')", (f"2026-12-{day}T10:00",))
+            with patch("db.now", return_value="2026-12-20T12:00:00+05:00"):
+                progress = self.db.progress("u")
+            return progress["streak"], progress["best"]
+
+        self.assertEqual(on(18, 19, 20), (3, 3))
+        self.assertEqual(on(18, 19), (2, 2))
+        self.assertEqual(on(10, 11, 12, 18), (0, 3))
+        self.assertEqual(on(), (0, 0))
+
+    async def test_reminders_are_opt_in_and_give_up(self):
+        async def evening(day, time="19:05:00"):
+            before = len(self.sent())
+            with patch("db.now", return_value=f"2030-01-{day:02}T{time}+05:00"), \
+                    patch("handlers.now", return_value=f"2030-01-{day:02}T{time}+05:00"):
+                await self.service.send_reminders()
+                await self.service.send_reminders()
+            return self.sent()[before:]
+
+        await self.join()
+        self.assertEqual(await evening(1), [])
+        await self.tap("remind:on")
+        self.assertEqual(await evening(1, "18:59:00"), [])
+        self.assertEqual(await evening(1, "23:30:00"), [])
+        for day in (2, 3, 4):
+            self.assertEqual(await evening(day), [TEXTS["en"]["reminder"]])
+        self.assertEqual(await evening(5), [TEXTS["en"]["reminder_last"]])
+        self.assertEqual(await evening(6), [])
+        self.assertEqual(self.db.con.execute("SELECT COUNT(*) FROM reminders").fetchone()[0], 0)
+
+    async def test_no_reminder_after_a_visit(self):
+        await self.join()
+        await self.tap("remind:on")
+        self.db.con.execute("INSERT INTO events(ts,uid,type) VALUES('2030-01-02T10:00:00+05:00',?,'message')", (self.uid,))
+        with patch("db.now", return_value="2030-01-02T19:05:00+05:00"), \
+                patch("handlers.now", return_value="2030-01-02T19:05:00+05:00"):
+            self.assertEqual(self.db.reminders_due(), [])
+        self.assertNotIn("reminders.csv", self.db.export())
+        await self.tap("remind:off")
+        self.assertFalse(self.db.reminder_on(self.uid))
 
     async def test_digest_once_a_day(self):
         await self.join()

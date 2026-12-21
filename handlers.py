@@ -11,7 +11,7 @@ from pathlib import Path
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from aiogram.utils.chat_action import ChatActionSender
@@ -29,6 +29,15 @@ router.message.filter(F.chat.type == ChatType.PRIVATE)
 
 SUSTAINABLE_SHARE = 0.3
 MAX_INPUT = 1000
+MAX_UNANSWERED = 3  # reminders in a row without a visit before the bot gives up
+BADGES = {
+    "first": lambda p: p["sessions"] >= 1,
+    "sessions10": lambda p: p["sessions"] >= 10,
+    "streak3": lambda p: p["best"] >= 3,
+    "streak7": lambda p: p["best"] >= 7,
+    "challenges5": lambda p: p["challenges"] >= 5,
+    "moods5": lambda p: p["moods"] >= 5,
+}
 CHALLENGES = json.loads(Path(__file__).with_name("challenges.json").read_text(encoding="utf-8"))
 STASH = json.loads(Path(__file__).with_name("fallback.json").read_text(encoding="utf-8"))
 
@@ -85,6 +94,29 @@ class Service:
                 await self.bot.send_message(admin, tr(user["lang"] if user else locales.DEFAULT, key, **values))
             except TelegramAPIError as error:  # for example, this admin never opened the bot
                 log.info("admin message not delivered: %s", error)
+
+    def new_badges(self, uid: str, progress: dict) -> list[str]:
+        return [badge for badge, earned in BADGES.items() if earned(progress) and self.db.award(uid, badge)]
+
+    async def send_reminders(self) -> None:
+        # The upper bound keeps a late restart from writing to people at night.
+        hour = int(now()[11:13])
+        if not self.config.streaks or not self.config.remind_hour <= hour < min(self.config.remind_hour + 3, 24):
+            return
+        for uid, chat_id, unanswered in self.db.reminders_due():
+            lang, days = self.db.user(uid)["lang"], self.db.progress(uid)["streak"]
+            last = unanswered > MAX_UNANSWERED
+            text = tr(lang, "reminder_last") if last else (
+                tr(lang, "reminder_streak", days=days) if days >= 2 else tr(lang, "reminder"))
+            try:
+                await self.bot.send_message(chat_id, text, reply_markup=None if last else t.challenge_kb(lang))
+            except TelegramForbiddenError:
+                last = True  # the person blocked the bot
+            except TelegramAPIError as error:
+                log.info("reminder not delivered: %s", error)
+            if last:
+                self.db.set_reminder(uid, None)
+            await asyncio.sleep(0.05)  # stay under Telegram's rate limit
 
     async def send_digest(self) -> None:
         if not self.db.digest_due(self.config.digest_hour):
@@ -180,6 +212,7 @@ class Service:
             try:
                 await self.close_idle()
                 await self.send_digest()
+                await self.send_reminders()
             except Exception:
                 log.exception("background check failed")
 
@@ -507,9 +540,63 @@ async def on_replaced(call: CallbackQuery, service: Service):
     await service.drop_keyboard(call.from_user.id, call.message.message_id)
     lang = service.lang(call)
     text = tr(lang, "thanks")
-    if service.config.streaks and (days := service.db.streak(uid)) >= 2:
-        text += "\n\n" + tr(lang, "streak", days=days)
+    if not service.config.streaks:
+        return await call.message.answer(text, reply_markup=t.menu(lang))
+    progress = service.db.progress(uid)
+    days = progress["streak"]
+    text += "\n\n" + (tr(lang, "streak", days=days) if days >= 2 else tr(lang, "streak_first"))
+    if badges := service.new_badges(uid, progress):
+        names = locales.TEXTS[lang]["badges"]
+        text += "\n\n" + tr(lang, "new_badge", badges="\n".join(names[b] for b in badges))
     await call.message.answer(text, reply_markup=t.menu(lang))
+    if "first" in badges and not service.db.reminder_on(uid):  # offered once
+        await call.message.answer(
+            tr(lang, "remind_offer", hour=service.config.remind_hour), reply_markup=t.remind_kb(lang, False)
+        )
+
+
+@router.message(Command("me"))
+async def cmd_me(message: Message, service: Service):
+    uid, lang = _uid(service, message), service.lang(message)
+    if not service.config.streaks:
+        return
+    if not service.db.has_consent(uid):
+        return await ask_consent(message, service, lang, message.from_user.id)
+    progress = service.db.progress(uid)
+    service.new_badges(uid, progress)
+    have = service.db.badges(uid)
+    names = locales.TEXTS[lang]["badges"]
+    lines = "\n".join(names[b] if b in have else "🔒 " + names[b].split(" ", 1)[1] for b in BADGES)
+    await message.answer(tr(lang, "progress", badges=lines, have=len(have), all=len(BADGES), **progress))
+
+
+@router.message(Command("remind"))
+async def cmd_remind(message: Message, service: Service):
+    uid, lang = _uid(service, message), service.lang(message)
+    if not service.config.streaks:
+        return
+    if not service.db.has_consent(uid):
+        return await ask_consent(message, service, lang, message.from_user.id)
+    enabled = service.db.reminder_on(uid)
+    await message.answer(
+        tr(lang, "remind_status" if enabled else "remind_offer", hour=service.config.remind_hour),
+        reply_markup=t.remind_kb(lang, enabled),
+    )
+
+
+@router.callback_query(F.data.startswith("remind:"))
+async def on_remind(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid, lang = _uid(service, call), service.lang(call)
+    if not service.db.has_consent(uid):
+        return
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    if call.data == "remind:on":
+        service.db.set_reminder(uid, call.from_user.id)
+        await call.message.answer(tr(lang, "remind_on_done", hour=service.config.remind_hour))
+    else:
+        service.db.set_reminder(uid, None)
+        await call.message.answer(tr(lang, "remind_off_done"))
 
 
 @router.message(F.text)

@@ -27,6 +27,7 @@ class Config:
     invite_code: str = ""
     digest_hour: int = 21
     streaks: bool = True
+    remind_hour: int = 19
 
 
 def _split(value: str) -> list[str]:
@@ -69,5 +70,6 @@ def load() -> Config:
         total_limit=int(env("TOTAL_DAILY_LIMIT", "1000")),
         invite_code=invite_code,
         digest_hour=int(env("DIGEST_HOUR", "21")),
+        remind_hour=int(env("REMIND_HOUR", "19")),
         streaks=env("STREAKS", "on").lower() != "off",
     )

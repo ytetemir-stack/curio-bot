@@ -56,11 +56,15 @@ Every day at `DIGEST_HOUR` (Almaty time) admins get a summary of the day. After 
 
 `TOTAL_DAILY_LIMIT` caps AI replies for everyone together, and with them the bill. Admins get a message when it is reached.
 
-Streaks and the challenge of the day (`challenges.json`) encourage people to come back, which inflates the Return indicator. Set `STREAKS=off` to measure natural return.
+## Coming back
+
+Streaks, badges (`/me`), the challenge of the day (`challenges.json`) and a daily reminder (`/remind`, at `REMIND_HOUR`) encourage people to come back. Reminders are opt-in, skip days when the person has already been in, and switch themselves off when three in a row go unanswered.
+
+These features raise the Return indicator, so report it as return with them. Set `STREAKS=off` to measure natural return.
 
 ## Data
 
-Stored: a salted hash of the Telegram ID, language, interests, button presses, message counts and ratings. Message texts and names are not stored. Conversations are kept in memory, so a restart ends open sessions. Messages are sent to the AI provider; the consent text says so.
+Stored: a salted hash of the Telegram ID, language, interests, button presses, message counts and ratings. Message texts and names are not stored. The Telegram ID itself is stored only for people who switch reminders on, until they switch them off; `/export` leaves it out. Conversations are kept in memory, so a restart ends open sessions. Messages are sent to the AI provider; the consent text says so.
 
 ## Deploy to a server with Docker
 

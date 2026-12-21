@@ -1,10 +1,13 @@
-"""SQLite storage. Holds counters and ratings only, never message texts or Telegram IDs."""
+"""SQLite storage. Holds counters and ratings, never message texts.
+
+Telegram IDs are hashed, except for people who switched reminders on.
+"""
 import csv
 import hashlib
 import hmac
 import io
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 ALMATY = timezone(timedelta(hours=5))
 
@@ -38,6 +41,11 @@ CREATE TABLE IF NOT EXISTS events (
     type TEXT NOT NULL,
     session_id INTEGER,
     value TEXT
+);
+CREATE TABLE IF NOT EXISTS badges (uid TEXT NOT NULL, badge TEXT NOT NULL, PRIMARY KEY (uid, badge));
+-- The only place with a Telegram ID: people who asked for reminders. Never exported.
+CREATE TABLE IF NOT EXISTS reminders (
+    uid TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, last_day TEXT NOT NULL DEFAULT '', unanswered INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, replies INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS digests (day TEXT PRIMARY KEY);
@@ -97,7 +105,7 @@ class DB:
         self.con.execute("UPDATE users SET interests=? WHERE uid=?", (",".join(interests), uid))
 
     def delete_user(self, uid: str) -> None:
-        for table in ("events", "sessions", "users"):
+        for table in ("reminders", "badges", "events", "sessions", "users"):
             self.con.execute(f"DELETE FROM {table} WHERE uid=?", (uid,))
 
     # events
@@ -124,15 +132,61 @@ class DB:
         row = self.con.execute("SELECT replies FROM usage WHERE day=?", (now()[:10],)).fetchone()
         return row[0] if row else 0
 
-    def streak(self, uid: str) -> int:
-        """Days in a row with activity, ending today."""
-        days = {row[0] for row in self.con.execute(
-            "SELECT DISTINCT substr(ts,1,10) FROM events WHERE uid=? AND type IN ('session_start','message')", (uid,)
-        )}
-        day, count = datetime.fromisoformat(now()).date(), 0
-        while day.isoformat() in days:
-            count, day = count + 1, day - timedelta(days=1)
-        return count
+    def _active_days(self, uid: str) -> list[date]:
+        return [date.fromisoformat(row[0]) for row in self.con.execute(
+            "SELECT DISTINCT substr(ts,1,10) FROM events WHERE uid=? AND type IN ('session_start','message') "
+            "ORDER BY 1", (uid,)
+        )]
+
+    def progress(self, uid: str) -> dict:
+        """Current and best streak, and counts of sessions in which the person wrote something."""
+        best = run = 0
+        previous = None
+        for day in self._active_days(uid):
+            run = run + 1 if previous and day - previous == timedelta(days=1) else 1
+            best, previous = max(best, run), day
+        today = date.fromisoformat(now()[:10])
+        # Until today ends, a streak that reached yesterday is still alive.
+        alive = previous is not None and today - previous <= timedelta(days=1)
+        row = self.con.execute(
+            """SELECT COUNT(*) AS sessions, COALESCE(SUM(mood='challenge'),0) AS challenges,
+                      COUNT(DISTINCT CASE WHEN mood<>'challenge' THEN mood END) AS moods
+               FROM sessions WHERE uid=? AND messages>0""", (uid,)
+        ).fetchone()
+        return {**dict(row), "streak": run if alive else 0, "best": best}
+
+    def award(self, uid: str, badge: str) -> bool:
+        """True if the badge is new."""
+        return self.con.execute("INSERT OR IGNORE INTO badges VALUES(?,?)", (uid, badge)).rowcount == 1
+
+    def badges(self, uid: str) -> set[str]:
+        return {row[0] for row in self.con.execute("SELECT badge FROM badges WHERE uid=?", (uid,))}
+
+    # reminders
+    def reminder_on(self, uid: str) -> bool:
+        return self.con.execute("SELECT 1 FROM reminders WHERE uid=?", (uid,)).fetchone() is not None
+
+    def set_reminder(self, uid: str, chat_id: int | None) -> None:
+        """Pass None to switch off, which also erases the Telegram ID."""
+        if chat_id is None:
+            self.con.execute("DELETE FROM reminders WHERE uid=?", (uid,))
+        else:
+            self.con.execute("INSERT OR IGNORE INTO reminders(uid, chat_id) VALUES(?,?)", (uid, chat_id))
+        self.event(uid, "reminder", value="off" if chat_id is None else "on")
+
+    def reminders_due(self) -> list:
+        """People to remind now. Marks them as reminded today."""
+        today, due = now()[:10], []
+        for row in self.con.execute("SELECT * FROM reminders WHERE last_day<?", (today,)).fetchall():
+            last_active = max((d.isoformat() for d in self._active_days(row["uid"])), default="")
+            if last_active == today:
+                continue
+            unanswered = 0 if last_active >= row["last_day"] else row["unanswered"]
+            self.con.execute(
+                "UPDATE reminders SET last_day=?, unanswered=? WHERE uid=?", (today, unanswered + 1, row["uid"])
+            )
+            due.append((row["uid"], row["chat_id"], unanswered + 1))
+        return due
 
     # sessions
     def start_session(self, uid: str, mood: str | None, minutes: str | None, sustainable: bool) -> int:

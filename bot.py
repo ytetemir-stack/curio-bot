@@ -24,7 +24,7 @@ async def main() -> None:
         for lang, texts in TEXTS.items():
             commands = [
                 BotCommand(command=c, description=d) for c, d in texts["commands"].items()
-                if c != "challenge" or settings.streaks
+                if c not in ("challenge", "me", "remind") or settings.streaks
             ]
             await bot.set_my_commands(commands, language_code=None if lang == DEFAULT else lang)
         logging.info("CURIO started, AI provider: %s, models: %s", settings.provider, ", ".join(settings.models))
