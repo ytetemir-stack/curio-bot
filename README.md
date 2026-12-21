@@ -6,7 +6,7 @@ A Telegram bot for students who are bored and about to scroll. The AI runs the a
 
 It speaks Kazakh, Russian and English. People choose on `/start` and can switch with `/language`.
 
-Try it: [@curio_innotech_bot](https://t.me/curio_innotech_bot)
+Try it: [join the pilot](https://t.me/curio_innotech_bot?start=866eb3e1f790). New people can get in only through this link.
 
 ## Team
 
@@ -14,7 +14,7 @@ A student project from INNOTECH, Almaty.
 
 - **Anuar**: the first prototype and the pitch
 - **Temirlan**: this version and its deployment
-- **Danial**, **Bauyrzhan**, **Arsen**: team members
+- **Bauyrzhan**, **Arsen**: team members
 
 The code was written with [Claude Code](https://claude.com/claude-code).
 
@@ -109,3 +109,7 @@ python -m unittest discover tests
 ```
 
 They use a fake Telegram and a fake AI, so no keys are needed.
+
+## License
+
+[MIT](LICENSE)
