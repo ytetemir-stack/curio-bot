@@ -1,13 +1,22 @@
 """SQLite storage. Holds counters and ratings, never message texts.
 
-Telegram IDs are hashed, except for people who switched reminders on.
+Telegram IDs are hashed. For people who switched reminders on the ID is also kept, encrypted.
+Both the hash and the encryption depend on UID_SALT, so the database alone does not reveal anyone.
 """
+import base64
 import csv
 import hashlib
 import hmac
 import io
+import secrets
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from cryptography.fernet import Fernet, InvalidToken
+
+PERSONAL_TABLES = ("reminders", "badges", "events", "sessions", "users")
+KEEP_BACKUPS = 7
 
 ALMATY = timezone(timedelta(hours=5))
 
@@ -43,9 +52,9 @@ CREATE TABLE IF NOT EXISTS events (
     value TEXT
 );
 CREATE TABLE IF NOT EXISTS badges (uid TEXT NOT NULL, badge TEXT NOT NULL, PRIMARY KEY (uid, badge));
--- The only place with a Telegram ID: people who asked for reminders. Never exported.
+-- chat_id is encrypted. Only for people who asked for reminders. Never exported.
 CREATE TABLE IF NOT EXISTS reminders (
-    uid TEXT PRIMARY KEY, chat_id INTEGER NOT NULL, last_day TEXT NOT NULL DEFAULT '', unanswered INTEGER NOT NULL DEFAULT 0
+    uid TEXT PRIMARY KEY, chat_id TEXT NOT NULL, last_day TEXT NOT NULL DEFAULT '', unanswered INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, replies INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS digests (day TEXT PRIMARY KEY);
@@ -61,17 +70,51 @@ def now() -> str:
 class DB:
     def __init__(self, path: str, salt: str):
         self._salt = salt.encode()
+        key = hmac.new(self._salt, b"curio reminders", hashlib.sha256).digest()
+        self._cipher = Fernet(base64.urlsafe_b64encode(key))
+        self._backups = None if path == ":memory:" else Path(path).resolve().parent / "backups"
         self.con = sqlite3.connect(path, isolation_level=None)
+        self.con.execute("PRAGMA secure_delete=ON")  # overwrite deleted rows instead of just unlinking them
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA journal_mode=WAL")
+        if self._tables(self.con):
+            self._backup("last-start")
         self.con.executescript(SCHEMA)
         # Columns added after the first release.
         self._add_column("users", "lang", "TEXT NOT NULL DEFAULT 'en'")
         self._add_column("sessions", "low_reason", "TEXT")
+        for row in self.con.execute("SELECT uid, chat_id FROM reminders").fetchall():
+            if str(row["chat_id"]).isdigit():  # saved before IDs were encrypted
+                self.con.execute("UPDATE reminders SET chat_id=? WHERE uid=?",
+                                 (self._encrypt(row["chat_id"]), row["uid"]))
         # Conversations live in memory, so none of them survive a restart.
         self.con.execute(
             "UPDATE sessions SET ended_at=?, end_reason='bot_restart' WHERE ended_at IS NULL", (now(),)
         )
+
+    @staticmethod
+    def _tables(con: sqlite3.Connection) -> set[str]:
+        return {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+    def _encrypt(self, chat_id: int) -> str:
+        return self._cipher.encrypt(str(chat_id).encode()).decode()
+
+    # backups
+    def _backup(self, name: str) -> None:
+        if self._backups is None:
+            return
+        self._backups.mkdir(mode=0o700, exist_ok=True)
+        target = self._backups / f"{name}.db"
+        target.unlink(missing_ok=True)
+        self.con.execute("VACUUM INTO ?", (str(target),))
+
+    def daily_backup(self) -> None:
+        name = now()[:10]
+        if self._backups is None or (self._backups / f"{name}.db").exists():
+            return
+        self._backup(name)
+        for old in sorted(self._backups.glob("????-??-??.db"))[:-KEEP_BACKUPS]:
+            old.unlink()
 
     def _add_column(self, table: str, column: str, definition: str) -> None:
         if column not in {row["name"] for row in self.con.execute(f"PRAGMA table_info({table})")}:
@@ -105,8 +148,20 @@ class DB:
         self.con.execute("UPDATE users SET interests=? WHERE uid=?", (",".join(interests), uid))
 
     def delete_user(self, uid: str) -> None:
-        for table in ("reminders", "badges", "events", "sessions", "users"):
-            self.con.execute(f"DELETE FROM {table} WHERE uid=?", (uid,))
+        """Erase the person here and in every backup."""
+        self._erase(self.con, uid)
+        self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for path in self._backups.glob("*.db") if self._backups else ():
+            con = sqlite3.connect(path, isolation_level=None)
+            try:
+                con.execute("PRAGMA secure_delete=ON")
+                self._erase(con, uid)
+            finally:
+                con.close()
+
+    def _erase(self, con: sqlite3.Connection, uid: str) -> None:
+        for table in self._tables(con).intersection(PERSONAL_TABLES):
+            con.execute(f"DELETE FROM {table} WHERE uid=?", (uid,))
 
     # events
     def event(self, uid: str, type_: str, session_id: int | None = None, value=None) -> None:
@@ -171,7 +226,7 @@ class DB:
         if chat_id is None:
             self.con.execute("DELETE FROM reminders WHERE uid=?", (uid,))
         else:
-            self.con.execute("INSERT OR IGNORE INTO reminders(uid, chat_id) VALUES(?,?)", (uid, chat_id))
+            self.con.execute("INSERT OR IGNORE INTO reminders(uid, chat_id) VALUES(?,?)", (uid, self._encrypt(chat_id)))
         self.event(uid, "reminder", value="off" if chat_id is None else "on")
 
     def reminders_due(self) -> list:
@@ -185,7 +240,12 @@ class DB:
             self.con.execute(
                 "UPDATE reminders SET last_day=?, unanswered=? WHERE uid=?", (today, unanswered + 1, row["uid"])
             )
-            due.append((row["uid"], row["chat_id"], unanswered + 1))
+            try:
+                chat_id = int(self._cipher.decrypt(row["chat_id"].encode()))
+            except InvalidToken:  # UID_SALT was changed, so nobody can be reached
+                self.con.execute("DELETE FROM reminders WHERE uid=?", (row["uid"],))
+                continue
+            due.append((row["uid"], chat_id, unanswered + 1))
         return due
 
     # sessions
@@ -290,12 +350,34 @@ class DB:
         return {**dict(row), "replies": self.all_replies_today()}
 
     def export(self) -> dict[str, bytes]:
+        """CSV files for analysis.
+
+        People become P1, P2... in a random order that changes with every export, and
+        times are cut to the hour, so rows cannot be matched to someone seen using the bot.
+        """
+        uids = {row[0] for table in ("users", "sessions", "events")
+                for row in self.con.execute(f"SELECT DISTINCT uid FROM {table}")}
+        order = list(uids)
+        secrets.SystemRandom().shuffle(order)
+        person = {uid: f"P{number}" for number, uid in enumerate(order, 1)}
+        self.con.create_function("person", 1, person.get)
+        queries = {
+            "users": "SELECT person(uid) AS person, substr(created_at,1,10) AS joined, interests, lang "
+                     "FROM users ORDER BY CAST(substr(person(uid),2) AS INTEGER)",
+            "sessions": """SELECT id, person(uid) AS person, mood, minutes, is_sustainable,
+                                  substr(started_at,1,13)||':00' AS started,
+                                  ROUND((julianday(ended_at)-julianday(started_at))*1440, 1) AS duration_min,
+                                  end_reason, messages, rerolls, rating, replaced_scrolling, low_reason
+                           FROM sessions ORDER BY id""",
+            "events": "SELECT substr(ts,1,13)||':00' AS time, person(uid) AS person, type, session_id, value "
+                      "FROM events ORDER BY id",
+        }
         files = {}
-        for table in ("users", "sessions", "events"):
-            cursor = self.con.execute(f"SELECT * FROM {table}")
+        for name, query in queries.items():
+            cursor = self.con.execute(query)
             out = io.StringIO(newline="")
             writer = csv.writer(out)
             writer.writerow([column[0] for column in cursor.description])
             writer.writerows(tuple(row) for row in cursor)
-            files[f"{table}.csv"] = out.getvalue().encode("utf-8-sig")
+            files[f"{name}.csv"] = out.getvalue().encode("utf-8-sig")
         return files

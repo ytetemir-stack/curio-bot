@@ -10,16 +10,21 @@ from ai import AI
 from db import DB
 from handlers import Service, router
 from locales import DEFAULT, TEXTS
+from protection import FloodGuard
 
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
     settings = config.load()
     db = DB(settings.db_path, settings.uid_salt)
     ai = AI(settings.provider, settings.api_key, settings.models)
     async with Bot(settings.bot_token) as bot:
         service = Service(bot, db, ai, settings)
         dispatcher = Dispatcher(service=service)
+        guard = FloodGuard()
+        dispatcher.message.outer_middleware(guard)
+        dispatcher.callback_query.outer_middleware(guard)
         dispatcher.include_router(router)
         for lang, texts in TEXTS.items():
             commands = [

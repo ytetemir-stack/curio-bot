@@ -1,5 +1,6 @@
 """Telegram handlers and live sessions."""
 import asyncio
+import hmac
 import json
 import logging
 import random
@@ -21,6 +22,7 @@ import texts as t
 from ai import AI, LANGUAGE, AIError, system_prompt
 from config import Config
 from db import DB, now
+from protection import hide_personal
 from texts import tr
 
 log = logging.getLogger("curio")
@@ -82,7 +84,7 @@ class Service:
         return "limit" if self.db.replies_today(uid) >= self.config.daily_limit else None
 
     def may_join(self, telegram_id: int, code: str) -> bool:
-        return not self.config.invite_code or code == self.config.invite_code or telegram_id in self.config.admin_ids
+        return not self.config.invite_code or hmac.compare_digest(code.encode(), self.config.invite_code.encode()) or telegram_id in self.config.admin_ids
 
     def admin_uids(self) -> set[str]:
         return {self.db.uid(i) for i in self.config.admin_ids}
@@ -211,6 +213,7 @@ class Service:
             await asyncio.sleep(30)
             try:
                 await self.close_idle()
+                self.db.daily_backup()
                 await self.send_digest()
                 await self.send_reminders()
             except Exception:
@@ -608,6 +611,7 @@ async def on_text(message: Message, service: Service):
         return await message.answer(tr(lang, "unknown_command"))
     if len(message.text) > MAX_INPUT:
         return await message.answer(tr(lang, "too_long"))
+    text = hide_personal(message.text)
     async with service.locks[uid]:
         if not service.db.has_consent(uid):
             return  # data was deleted while this message waited
@@ -615,9 +619,9 @@ async def on_text(message: Message, service: Service):
             return await message.answer(tr(lang, limit))
         session = service.live.get(uid)
         if session:
-            session.history.append({"role": "user", "content": message.text})
+            session.history.append({"role": "user", "content": text})
         else:
-            session = await service.start(uid, message.chat.id, message.text)
+            session = await service.start(uid, message.chat.id, text)
         session.last_seen = time.monotonic()
         session.messages += 1
         service.db.count_message(uid, session.id)

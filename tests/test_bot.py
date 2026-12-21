@@ -20,6 +20,7 @@ from ai import AI, AIError, trim
 from config import Config
 from db import DB, now
 from locales import TEXTS
+from protection import FloodGuard, hide_personal
 from handlers import STASH, Service, router
 
 ADMIN, USER = 1, 42
@@ -349,8 +350,39 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
                 patch("handlers.now", return_value="2030-01-02T19:05:00+05:00"):
             self.assertEqual(self.db.reminders_due(), [])
         self.assertNotIn("reminders.csv", self.db.export())
+        stored = self.db.con.execute("SELECT chat_id FROM reminders").fetchone()[0]
+        self.assertNotIn(str(USER), (stored, ))
+        with patch("db.now", return_value="2030-01-03T19:05:00+05:00"):
+            self.assertEqual(self.db.reminders_due(), [(self.uid, USER, 1)])
         await self.tap("remind:off")
         self.assertFalse(self.db.reminder_on(self.uid))
+
+    async def test_flood_is_muted_with_one_warning(self):
+        await self.join()
+        guard = FloodGuard(per_minute=5)
+        self.dp.message.outer_middleware(guard)
+        for _ in range(12):
+            await self.say("hi")
+        self.assertEqual(len(self.ai.seen), 5)
+        self.assertEqual(sum("that's fast" in x for x in self.sent()), 1)
+        await self.say("/start", user=77)
+        self.assertIn("Choose your language", self.sent()[-1])
+        guard.muted[USER] = 0
+        await self.say("hi")
+        self.assertEqual(len(self.ai.seen), 6)
+
+    async def test_personal_details_do_not_reach_the_ai(self):
+        await self.join()
+        await self.say("write to me: me.x@mail.kz")
+        self.assertEqual(self.ai.seen[-1][1][-1]["content"], "write to me: [hidden]")
+
+    async def test_export_does_not_identify_people(self):
+        await self.join()
+        await self.say("hi")
+        text = b"".join(self.db.export().values()).decode("utf-8-sig", "ignore")
+        self.assertNotIn(self.uid, text)
+        self.assertIn("P1", text)
+        self.assertNotRegex(text, r"\d\d:\d\d:\d\d")
 
     async def test_digest_once_a_day(self):
         await self.join()
@@ -372,6 +404,34 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
                                 (f"2026-12-{day}T10:00:00+05:00", "u", "session_start"))
         self.assertEqual(self.db.stats()["returned"], 1)
         self.assertEqual(self.db.stats({"u"})["returned"], 0)
+
+
+class PrivacyTest(unittest.TestCase):
+    def test_hide_personal(self):
+        for text in ("a.b@mail.kz", "+7 701 123 45 67", "87011234567", "8 (701) 123-45-67",
+                     "4400 1234 5678 9010", "990101300123", "@some_user"):
+            self.assertEqual(hide_personal(f"x {text} y"), "x [hidden] y", text)
+        for text in ("2", "50 tenge", "1 000 000 000", "3.14159265358979", "1, 1, 2, 3, 5, 8, 13, 21", "in 1991-2026"):
+            self.assertEqual(hide_personal(text), text)
+
+    def test_delete_reaches_backups(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "curio.db"
+            db = DB(str(path), "s")
+            for uid in ("gone-person", "other-person"):
+                db.give_consent(uid)
+            db.set_reminder("gone-person", 123456789)
+            db.con.execute("UPDATE reminders SET chat_id='123456789'")
+            db.con.close()
+            db = DB(str(path), "s")  # makes the last-start copy and encrypts the old plain ID
+            self.assertNotEqual(db.con.execute("SELECT chat_id FROM reminders").fetchone()[0], "123456789")
+            db.daily_backup()
+            self.assertEqual(len(list((Path(folder) / "backups").glob("*.db"))), 2)
+            db.delete_user("gone-person")
+            db.con.close()
+            for file in Path(folder).rglob("*.db*"):
+                self.assertNotIn(b"gone-person", file.read_bytes(), file.name)
+            self.assertIn(b"other-person", path.read_bytes())
 
 
 class LocaleTest(unittest.TestCase):

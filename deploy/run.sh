@@ -4,14 +4,13 @@
 #   bash deploy/run.sh --restart    перезапустить (например, после правки .env)
 #   bash deploy/run.sh --rollback   вернуть прошлый образ
 # Работает только с контейнером и образом curio-bot, другие боты не затрагиваются.
-# База лежит в data/curio.db на сервере, копии перед каждым запуском в backups/.
+# База лежит в data/curio.db, копии бот делает сам в data/backups/: /delete стирает человека и там.
 set -euo pipefail
 
 NAME="curio-bot"
 BOT_UID=10001
 MEMORY="${MEMORY:-384m}"
 CPUS="${CPUS:-0.5}"
-KEEP_BACKUPS=10
 WAIT_SECONDS="${WAIT_SECONDS:-60}"
 
 APP="$(cd "$(dirname "$0")/.." && pwd)"
@@ -58,15 +57,11 @@ case "$MODE" in
         fi ;;
 esac
 
-# --- база: остановить бота, снять копию ---
+# --- остановить бота, подготовить папку базы ---
 docker stop "$NAME" >/dev/null 2>&1 || true
 docker rm "$NAME" >/dev/null 2>&1 || true
-mkdir -p data backups
-chmod 700 data backups
-if [ -f data/curio.db ]; then
-    cp -a data "backups/$(date +%Y%m%d-%H%M%S)"
-    ls -1d backups/*/ | sort | head -n "-$KEEP_BACKUPS" | xargs -r rm -rf
-fi
+mkdir -p data
+chmod 700 data
 chown -R "$BOT_UID:$BOT_UID" data
 
 # --- запуск: не от root, файловая система только для чтения, кроме data ---

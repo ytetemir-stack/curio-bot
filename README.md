@@ -64,7 +64,7 @@ These features raise the Return indicator, so report it as return with them. Set
 
 ## Data
 
-Stored: a salted hash of the Telegram ID, language, interests, button presses, message counts and ratings. Message texts and names are not stored. The Telegram ID itself is stored only for people who switch reminders on, until they switch them off; `/export` leaves it out. Conversations are kept in memory, so a restart ends open sessions. Messages are sent to the AI provider; the consent text says so.
+Stored: a salted hash of the Telegram ID, language, interests, button presses, message counts and ratings. Message texts and names are not stored. The Telegram ID itself is stored only for people who switch reminders on, encrypted, until they switch them off. Conversations are kept in memory, so a restart ends open sessions. Messages are sent to the AI provider; the consent text says so.
 
 ## Deploy to a server with Docker
 
@@ -76,7 +76,15 @@ bash deploy/run.sh --restart    # after editing .env
 bash deploy/run.sh --rollback   # previous image
 ```
 
-The container is named `curio-bot` and starts again after a crash or a reboot. The database is `data/curio.db`; the script sets `DB_PATH` itself and copies the database to `backups/` before each start.
+The container is named `curio-bot` and starts again after a crash or a reboot. The database is `data/curio.db`; the script sets `DB_PATH` itself.
+
+## Privacy and protection
+
+- The hash and the encryption depend on `UID_SALT`, so a leaked database does not reveal anyone. Whoever has both the database and `.env` can check whether a known Telegram ID is in it: this is pseudonymous data, not perfectly anonymous.
+- `/export` replaces people with random numbers that change every time and cuts times to the hour.
+- Emails, usernames, phone, card and IIN numbers are cut out of messages before they reach the AI provider. Names and other details in free text are not detected.
+- The bot keeps a copy from its last start and 7 daily copies in `data/backups/`. `/delete` erases the person from all of them.
+- More than 25 actions a minute mutes a person for 5 minutes.
 
 ## Deploy to Railway
 
