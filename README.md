@@ -41,6 +41,7 @@ Only one copy of the bot can run per token. `Conflict: terminated by other getUp
 ## Admin commands
 
 - `/stats` shows the three indicators against their thresholds, without admins' own sessions. `/stats all` includes them.
+- `/invite` shows the link for joining. With `INVITE_CODE` set, nobody can join without it.
 - `/export` sends `users.csv`, `sessions.csv` and `events.csv`.
 
 | Indicator | Measured as | Success | Iterate | Rethink |
@@ -50,6 +51,12 @@ Only one copy of the bot can run per token. `Conflict: terminated by other getUp
 | Return | participants active on 3+ days | ≥50% | 30–49% | <30% |
 
 The thresholds are in `stats_text` in `texts.py`.
+
+Every day at `DIGEST_HOUR` (Almaty time) admins get a summary of the day. After a rating of 1–3 the bot asks why; `/stats` counts the answers.
+
+`TOTAL_DAILY_LIMIT` caps AI replies for everyone together, and with them the bill. Admins get a message when it is reached.
+
+Streaks and the challenge of the day (`challenges.json`) encourage people to come back, which inflates the Return indicator. Set `STREAKS=off` to measure natural return.
 
 ## Data
 

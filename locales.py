@@ -26,6 +26,14 @@ EN = {
     },
     "times": {"10": "10 min", "30": "30 min", "60+": "60+ min"},
     "replaced": {"yes": "Yes", "partly": "Partly", "no": "No"},
+    "reasons": {"boring": "Boring", "hard": "Too hard", "time": "No time", "wrong": "AI got it wrong", "other": "Something else"},
+    "challenge": "⚡ Challenge of the day",
+    "invite_only": "CURIO is open by invitation for now. Ask the team for a link and open it to join.",
+    "ask_reason": "Thanks for being honest! What went wrong?",
+    "limit_all": "So many people are here today that I've run out of energy 🔋 Come back tomorrow!",
+    "streak": "🔥 Days in a row: {days}. Keep it going!",
+    "digest": "🌙 CURIO today\n\nPeople: {people} (new: {joined})\nSessions: {sessions}\nMessages: {messages}\nAverage rating: {rating} (ratings: {rated})\nAI failures: {failures}\nAI replies, admins included: {replies} of {limit}",
+    "limit_alert": "⚠️ CURIO has used all {limit} AI replies for today. It will answer again after midnight, Almaty time. To raise the limit, change TOTAL_DAILY_LIMIT.",
     "providers": {
         "gemini": "Google Gemini; on its free tier Google may use the messages to improve its products",
         "claude": "Anthropic's Claude",
@@ -84,6 +92,7 @@ If you go quiet for {idle} minutes, I end the session myself.
 
 COMMANDS
 /start: begin
+/challenge: challenge of the day
 /language: change the language
 /interests: change what you're into
 /help: this message
@@ -95,6 +104,7 @@ I save button presses, message counts, ratings and your language under an anonym
 
 I can get facts wrong. If something matters, double-check it.""",
     "commands": {
+        "challenge": "Challenge of the day",
         "start": "Begin", "language": "Change the language", "interests": "Change your interests",
         "help": "How CURIO works", "delete": "Erase your data",
     },
@@ -117,6 +127,14 @@ RU = {
     },
     "times": {"10": "10 мин", "30": "30 мин", "60+": "60+ мин"},
     "replaced": {"yes": "Да", "partly": "Частично", "no": "Нет"},
+    "reasons": {"boring": "Скучно", "hard": "Сложно", "time": "Нет времени", "wrong": "ИИ ошибся", "other": "Другое"},
+    "challenge": "⚡ Челлендж дня",
+    "invite_only": "Пока в CURIO можно попасть только по приглашению. Попроси ссылку у команды и открой её.",
+    "ask_reason": "Спасибо за честность! Что было не так?",
+    "limit_all": "Сегодня столько гостей, что у меня кончились силы 🔋 Приходи завтра!",
+    "streak": "🔥 Дней подряд: {days}. Так держать!",
+    "digest": "🌙 CURIO за сегодня\n\nЛюдей: {people} (новых: {joined})\nСессий: {sessions}\nСообщений: {messages}\nСредняя оценка: {rating} (оценок: {rated})\nСбоев ИИ: {failures}\nОтветов ИИ, включая админов: {replies} из {limit}",
+    "limit_alert": "⚠️ CURIO израсходовал все ответы ИИ на сегодня ({limit}). Снова заработает после полуночи по Алматы. Поднять лимит: TOTAL_DAILY_LIMIT.",
     "providers": {
         "gemini": "Google Gemini; на бесплатном тарифе Google может использовать сообщения для улучшения своих продуктов",
         "claude": "Claude от Anthropic",
@@ -175,6 +193,7 @@ RU = {
 
 КОМАНДЫ
 /start: начать
+/challenge: челлендж дня
 /language: сменить язык
 /interests: изменить интересы
 /help: эта справка
@@ -186,6 +205,7 @@ RU = {
 
 Я могу ошибаться в фактах. Если что-то важно, перепроверь.""",
     "commands": {
+        "challenge": "Челлендж дня",
         "start": "Начать", "language": "Сменить язык", "interests": "Изменить интересы",
         "help": "Как работает CURIO", "delete": "Удалить мои данные",
     },
@@ -208,6 +228,14 @@ KK = {
     },
     "times": {"10": "10 мин", "30": "30 мин", "60+": "60+ мин"},
     "replaced": {"yes": "Иә", "partly": "Ішінара", "no": "Жоқ"},
+    "reasons": {"boring": "Қызықсыз", "hard": "Қиын", "time": "Уақыт жоқ", "wrong": "ЖИ қателесті", "other": "Басқа себеп"},
+    "challenge": "⚡ Күн челленджі",
+    "invite_only": "Әзірге CURIO-ға тек шақыру арқылы қосылуға болады. Командадан сілтеме сұрап, соны аш.",
+    "ask_reason": "Шыныңды айтқаның үшін рақмет! Не ұнамады?",
+    "limit_all": "Бүгін қонақ көп болып, күшім таусылды 🔋 Ертең кел!",
+    "streak": "🔥 Қатарынан күн саны: {days}. Осылай жалғастыр!",
+    "digest": "🌙 CURIO бүгін\n\nАдам: {people} (жаңа: {joined})\nСессия: {sessions}\nХабарлама: {messages}\nОрташа баға: {rating} (баға саны: {rated})\nЖИ қателері: {failures}\nЖИ жауаптары, админдермен бірге: {replies} / {limit}",
+    "limit_alert": "⚠️ CURIO бүгінгі ЖИ жауаптарының бәрін жұмсады ({limit}). Алматы уақытымен түн ортасынан кейін қайта жауап береді. Лимитті көтеру: TOTAL_DAILY_LIMIT.",
     "providers": {
         "gemini": "Google Gemini; тегін тарифте Google хабарламаларды өз өнімдерін жақсарту үшін пайдалануы мүмкін",
         "claude": "Anthropic компаниясының Claude моделі",
@@ -266,6 +294,7 @@ KK = {
 
 КОМАНДАЛАР
 /start: бастау
+/challenge: күн челленджі
 /language: тілді өзгерту
 /interests: қызығушылықтарды өзгерту
 /help: осы анықтама
@@ -277,6 +306,7 @@ KK = {
 
 Мен фактілерден қателесуім мүмкін. Маңызды нәрсені қайта тексер.""",
     "commands": {
+        "challenge": "Күн челленджі",
         "start": "Бастау", "language": "Тілді өзгерту", "interests": "Қызығушылықтарды өзгерту",
         "help": "CURIO қалай жұмыс істейді", "delete": "Деректерімді жою",
     },

@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     messages INTEGER NOT NULL DEFAULT 0,
     rerolls INTEGER NOT NULL DEFAULT 0,
     rating INTEGER,
-    replaced_scrolling TEXT
+    replaced_scrolling TEXT,
+    low_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -38,6 +39,8 @@ CREATE TABLE IF NOT EXISTS events (
     session_id INTEGER,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, replies INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS digests (day TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS events_uid ON events(uid, type, ts);
 """
 
@@ -54,13 +57,17 @@ class DB:
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.executescript(SCHEMA)
-        if "lang" not in {row["name"] for row in self.con.execute("PRAGMA table_info(users)")}:
-            # Databases created before the bot spoke anything but English.
-            self.con.execute("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'")
+        # Columns added after the first release.
+        self._add_column("users", "lang", "TEXT NOT NULL DEFAULT 'en'")
+        self._add_column("sessions", "low_reason", "TEXT")
         # Conversations live in memory, so none of them survive a restart.
         self.con.execute(
             "UPDATE sessions SET ended_at=?, end_reason='bot_restart' WHERE ended_at IS NULL", (now(),)
         )
+
+    def _add_column(self, table: str, column: str, definition: str) -> None:
+        if column not in {row["name"] for row in self.con.execute(f"PRAGMA table_info({table})")}:
+            self.con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def uid(self, telegram_id: int) -> str:
         return hmac.new(self._salt, str(telegram_id).encode(), hashlib.sha256).hexdigest()[:16]
@@ -100,11 +107,32 @@ class DB:
             (now(), uid, type_, session_id, None if value is None else str(value)),
         )
 
-    def requests_today(self, uid: str) -> int:
+    def replies_today(self, uid: str) -> int:
         return self.con.execute(
-            "SELECT COUNT(*) FROM events WHERE uid=? AND type IN ('session_start','message','reroll') AND ts>=?",
+            "SELECT COUNT(*) FROM events WHERE uid=? AND type IN ('ai_ok','ai_fail') AND ts>=?",
             (uid, now()[:10]),
         ).fetchone()[0]
+
+    # The shared counter is kept apart from events, so /delete cannot reset it.
+    def count_reply(self) -> int:
+        self.con.execute(
+            "INSERT INTO usage VALUES(?,1) ON CONFLICT(day) DO UPDATE SET replies=replies+1", (now()[:10],)
+        )
+        return self.all_replies_today()
+
+    def all_replies_today(self) -> int:
+        row = self.con.execute("SELECT replies FROM usage WHERE day=?", (now()[:10],)).fetchone()
+        return row[0] if row else 0
+
+    def streak(self, uid: str) -> int:
+        """Days in a row with activity, ending today."""
+        days = {row[0] for row in self.con.execute(
+            "SELECT DISTINCT substr(ts,1,10) FROM events WHERE uid=? AND type IN ('session_start','message')", (uid,)
+        )}
+        day, count = datetime.fromisoformat(now()).date(), 0
+        while day.isoformat() in days:
+            count, day = count + 1, day - timedelta(days=1)
+        return count
 
     # sessions
     def start_session(self, uid: str, mood: str | None, minutes: str | None, sustainable: bool) -> int:
@@ -135,6 +163,10 @@ class DB:
     def rate(self, uid: str, sid: int, rating: int) -> None:
         self.con.execute("UPDATE sessions SET rating=? WHERE id=? AND uid=?", (rating, sid, uid))
         self.event(uid, "rating", sid, rating)
+
+    def set_low_reason(self, uid: str, sid: int, reason: str) -> None:
+        self.con.execute("UPDATE sessions SET low_reason=? WHERE id=? AND uid=?", (reason, sid, uid))
+        self.event(uid, "low_reason", sid, reason)
 
     def set_replaced(self, uid: str, sid: int, answer: str) -> None:
         self.con.execute("UPDATE sessions SET replaced_scrolling=? WHERE id=? AND uid=?", (answer, sid, uid))
@@ -174,8 +206,34 @@ class DB:
                FROM events WHERE {skip}"""
         )
         users = one("SELECT COUNT(*) FROM users WHERE consent=1 AND {skip}")[0]
-        return {**dict(s), "users": users, "returned": returned,
+        reasons = self.con.execute(
+            f"SELECT low_reason, COUNT(*) FROM sessions WHERE low_reason IS NOT NULL AND {skip} "
+            "GROUP BY low_reason ORDER BY 2 DESC", args
+        ).fetchall()
+        return {**dict(s), "reasons": [tuple(row) for row in reasons], "users": users, "returned": returned,
                 "ai_ok": ai["ok"], "ai_fail": ai["fail"], "ai_ms": ai["avg_ms"]}
+
+    def digest_due(self, hour: int) -> bool:
+        """True once a day, at or after the given hour."""
+        moment = now()
+        if int(moment[11:13]) < hour:
+            return False
+        return self.con.execute("INSERT OR IGNORE INTO digests VALUES(?)", (moment[:10],)).rowcount == 1
+
+    def today(self, exclude: set[str] = frozenset()) -> dict:
+        marks = ",".join("?" * len(exclude))
+        row = self.con.execute(
+            f"""SELECT COUNT(DISTINCT CASE WHEN type IN ('session_start','message') THEN uid END) AS people,
+                       COALESCE(SUM(type='consent'),0) AS joined,
+                       COALESCE(SUM(type='session_start'),0) AS sessions,
+                       COALESCE(SUM(type='message'),0) AS messages,
+                       COALESCE(SUM(type='rating'),0) AS rated,
+                       AVG(CASE WHEN type='rating' THEN CAST(value AS REAL) END) AS rating,
+                       COALESCE(SUM(type='ai_fail'),0) AS failures
+                FROM events WHERE ts>=? AND uid NOT IN ({marks})""",
+            (now()[:10], *exclude),
+        ).fetchone()
+        return {**dict(row), "replies": self.all_replies_today()}
 
     def export(self) -> dict[str, bytes]:
         files = {}

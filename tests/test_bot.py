@@ -1,8 +1,9 @@
 import sqlite3
 import sys
 import time
+from dataclasses import replace
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from string import Formatter
 from tempfile import TemporaryDirectory
@@ -12,12 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
-from aiogram.types import Chat, Message, Update
+from aiogram.types import Chat, Message, Update, User
 
 import ai as ai_module
 from ai import AI, AIError, trim
 from config import Config
-from db import DB
+from db import DB, now
 from locales import TEXTS
 from handlers import STASH, Service, router
 
@@ -34,6 +35,8 @@ class FakeTelegram(BaseSession):
         if type(method).__name__ in ("SendMessage", "SendDocument"):
             self.next_id += 1
             return Message(message_id=self.next_id, date=datetime.now(), chat=Chat(id=method.chat_id, type="private"))
+        if type(method).__name__ == "GetMe":
+            return User(id=1, is_bot=True, first_name="CURIO", username="test_bot")
         return True
 
     async def close(self):
@@ -225,9 +228,83 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_daily_limit(self):
         await self.join()
-        with patch.object(self.service, "over_limit", return_value=True):
+        with patch.object(self.service.db, "replies_today", return_value=200):
             await self.say("hi")
         self.assertEqual(self.ai.seen, [])
+
+    async def test_total_limit_stops_everyone_and_alerts_admin_once(self):
+        self.service.config = replace(self.service.config, total_limit=2)
+        await self.join()
+        for text in ("one", "two", "three"):
+            await self.say(text)
+        self.assertEqual(len(self.ai.seen), 2)
+        self.assertEqual(self.sent()[-1], TEXTS["en"]["limit_all"])
+        self.assertEqual(sum("TOTAL_DAILY_LIMIT" in x for x in self.sent()), 1)
+        await self.tap("del:yes")
+        await self.join()
+        await self.say("again")
+        self.assertEqual(len(self.ai.seen), 2)
+
+    async def test_invite_only(self):
+        self.service.config = replace(self.service.config, invite_code="abc")
+        closed = TEXTS["en"]["invite_only"]
+        for action in (self.say("/start"), self.say("/start nope"), self.say("hello"),
+                       self.tap("lang:en"), self.tap("consent:yes:en"), self.tap("consent:yes:en:nope")):
+            await action
+            self.assertEqual(self.sent()[-1], closed)
+        self.assertIsNone(self.db.user(self.uid))
+        await self.say("/start abc")
+        buttons = self.tg.calls[-1].reply_markup.inline_keyboard[0]
+        await self.tap(buttons[2].callback_data)
+        await self.tap(self.tg.calls[-1].reply_markup.inline_keyboard[0][0].callback_data)
+        self.assertTrue(self.db.has_consent(self.uid))
+        self.service.config = replace(self.service.config, invite_code="changed")
+        await self.say("hello")
+        self.assertEqual(len(self.ai.seen), 1)
+        await self.say("/start", user=ADMIN)
+        self.assertIn("Choose your language", self.sent()[-1])
+        await self.say("/invite", user=ADMIN)
+        self.assertIn("?start=changed", self.sent()[-1])
+
+    async def test_low_rating_asks_why(self):
+        await self.join()
+        await self.say("hi")
+        await self.tap("fin:1")
+        await self.tap("rate:1:2")
+        self.assertEqual(self.sent()[-1], TEXTS["en"]["ask_reason"])
+        await self.tap("why:1:boring")
+        await self.tap("why:1:hard")
+        self.assertEqual(self.sent()[-1], TEXTS["en"]["ask_replaced"])
+        self.assertEqual(self.db.session(1, self.uid)["low_reason"], "boring")
+        await self.say("/stats", user=ADMIN)
+        self.assertIn("Boring 1", self.sent()[-1])
+
+    async def test_challenge_and_streak(self):
+        await self.join()
+        yesterday = (datetime.fromisoformat(now()) - timedelta(days=1)).isoformat()
+        self.db.con.execute("INSERT INTO events(ts,uid,type) VALUES(?,?,'message')", (yesterday, self.uid))
+        await self.tap("challenge")
+        self.assertIn("The challenge:", self.ai.seen[0][1][0]["content"])
+        self.assertEqual(self.db.session(1, self.uid)["mood"], "challenge")
+        for data in ("fin:1", "rate:1:5", "repl:1:yes"):
+            await self.tap(data)
+        self.assertIn("Days in a row: 2", self.sent()[-1])
+        self.service.config = replace(self.service.config, streaks=False)
+        await self.say("/challenge")
+        self.assertEqual(len(self.ai.seen), 1)
+
+    async def test_digest_once_a_day(self):
+        await self.join()
+        await self.say("hi")
+        with patch("db.now", return_value=now()[:11] + "20:59:00+05:00"):
+            await self.service.send_digest()
+        self.assertFalse(any("CURIO today" in x for x in self.sent()))
+        with patch("db.now", return_value=now()[:11] + "21:00:10+05:00"):
+            await self.service.send_digest()
+            await self.service.send_digest()
+        digests = [x for x in self.sent() if "CURIO today" in x]
+        self.assertEqual(len(digests), 1)
+        self.assertIn("People: 1 (new: 1)", digests[0])
 
     async def test_return_metric_counts_days(self):
         self.db.give_consent("u")

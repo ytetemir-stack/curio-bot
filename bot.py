@@ -22,7 +22,10 @@ async def main() -> None:
         dispatcher = Dispatcher(service=service)
         dispatcher.include_router(router)
         for lang, texts in TEXTS.items():
-            commands = [BotCommand(command=c, description=d) for c, d in texts["commands"].items()]
+            commands = [
+                BotCommand(command=c, description=d) for c, d in texts["commands"].items()
+                if c != "challenge" or settings.streaks
+            ]
             await bot.set_my_commands(commands, language_code=None if lang == DEFAULT else lang)
         logging.info("CURIO started, AI provider: %s, models: %s", settings.provider, ", ".join(settings.models))
         idle = asyncio.create_task(service.idle_loop())

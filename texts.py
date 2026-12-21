@@ -14,6 +14,7 @@ MOODS = {
 }
 TIMES = tuple(EN["times"])
 REPLACED = tuple(EN["replaced"])
+REASONS = tuple(EN["reasons"])
 BORED = {texts["bored"] for texts in TEXTS.values()}
 
 
@@ -45,12 +46,14 @@ def _pairs(items: list) -> list:
     return [items[i:i + 2] for i in range(0, len(items), 2)]
 
 
-def language_kb():
-    return _inline([(name, f"lang:{code}") for code, name in LANGUAGES.items()])
+def language_kb(invite: str = ""):
+    return _inline([(name, f"lang:{code}:{invite}") for code, name in LANGUAGES.items()])
 
 
-def consent_kb(lang: str):
-    return _inline([(tr(lang, "yes_in"), f"consent:yes:{lang}"), (tr(lang, "no_thanks"), f"consent:no:{lang}")])
+def consent_kb(lang: str, invite: str = ""):
+    return _inline([
+        (tr(lang, "yes_in"), f"consent:yes:{lang}:{invite}"), (tr(lang, "no_thanks"), f"consent:no:{lang}")
+    ])
 
 
 def interests_kb(lang: str, chosen: list[str]):
@@ -59,8 +62,11 @@ def interests_kb(lang: str, chosen: list[str]):
     return _inline(*_pairs(buttons), [(tr(lang, "done"), "int_done")])
 
 
-def mood_kb(lang: str):
-    return _inline(*_pairs([(TEXTS[lang]["moods"][key], f"mood:{key}") for key in MOODS]))
+def mood_kb(lang: str, challenge: bool):
+    rows = _pairs([(TEXTS[lang]["moods"][key], f"mood:{key}") for key in MOODS])
+    if challenge:
+        rows.append([(tr(lang, "challenge"), "challenge")])
+    return _inline(*rows)
 
 
 def time_kb(lang: str, mood: str):
@@ -77,6 +83,10 @@ def rating_kb(sid: int):
 
 def replaced_kb(lang: str, sid: int):
     return _inline([(TEXTS[lang]["replaced"][key], f"repl:{sid}:{key}") for key in REPLACED])
+
+
+def reasons_kb(lang: str, sid: int):
+    return _inline(*_pairs([(TEXTS[lang]["reasons"][key], f"why:{sid}:{key}") for key in REASONS]))
 
 
 def delete_kb(lang: str):
@@ -107,6 +117,7 @@ def stats_text(s: dict, everyone: bool) -> str:
         f"Return, 3+ active days (goal 50%): {_verdict(s['returned'], s['users'], 50, 30)}",
         "",
         f"Replaced scrolling: {s['replaced']}/{s['answered']} said yes",
+        "Why rated 1–3: " + (", ".join(f"{EN['reasons'].get(k, k)} {n}" for k, n in s["reasons"]) or "–"),
         f"Average rating: {num(s['avg_rating'])}",
         f"Rating, sustainable vs regular: {num(s['eco_rating'])} vs {num(s['regular_rating'])}",
         f"Average session: {num(s['avg_messages'])} messages, {num(s['avg_minutes'], ' min')}",

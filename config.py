@@ -1,5 +1,6 @@
 """Settings, read from the environment or .env."""
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,10 @@ class Config:
     db_path: str
     idle_minutes: float = 20
     daily_limit: int = 200
+    total_limit: int = 1000
+    invite_code: str = ""
+    digest_hour: int = 21
+    streaks: bool = True
 
 
 def _split(value: str) -> list[str]:
@@ -47,6 +52,10 @@ def load() -> Config:
     except ValueError:
         raise SystemExit("ADMIN_IDS must be numbers separated by commas") from None
 
+    invite_code = env("INVITE_CODE")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{0,32}", invite_code):
+        raise SystemExit("INVITE_CODE: up to 32 Latin letters, digits, _ or -")
+
     return Config(
         bot_token=env("BOT_TOKEN"),
         uid_salt=env("UID_SALT"),
@@ -57,4 +66,8 @@ def load() -> Config:
         db_path=env("DB_PATH", "curio.db"),
         idle_minutes=float(env("IDLE_MINUTES", "20")),
         daily_limit=int(env("DAILY_MESSAGE_LIMIT", "200")),
+        total_limit=int(env("TOTAL_DAILY_LIMIT", "1000")),
+        invite_code=invite_code,
+        digest_hour=int(env("DIGEST_HOUR", "21")),
+        streaks=env("STREAKS", "on").lower() != "off",
     )

@@ -6,6 +6,7 @@ import random
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 from aiogram import Bot, F, Router
@@ -19,7 +20,7 @@ import locales
 import texts as t
 from ai import AI, LANGUAGE, AIError, system_prompt
 from config import Config
-from db import DB
+from db import DB, now
 from texts import tr
 
 log = logging.getLogger("curio")
@@ -28,6 +29,7 @@ router.message.filter(F.chat.type == ChatType.PRIVATE)
 
 SUSTAINABLE_SHARE = 0.3
 MAX_INPUT = 1000
+CHALLENGES = json.loads(Path(__file__).with_name("challenges.json").read_text(encoding="utf-8"))
 STASH = json.loads(Path(__file__).with_name("fallback.json").read_text(encoding="utf-8"))
 
 
@@ -64,8 +66,32 @@ class Service:
         user = self.db.user(self.db.uid(event.from_user.id))
         return user["lang"] if user else t.from_telegram(event.from_user.language_code)
 
-    def over_limit(self, uid: str) -> bool:
-        return self.db.requests_today(uid) >= self.config.daily_limit
+    def limit_reached(self, uid: str) -> str | None:
+        """The key of the text to show when no more replies are available today."""
+        if self.db.all_replies_today() >= self.config.total_limit:
+            return "limit_all"
+        return "limit" if self.db.replies_today(uid) >= self.config.daily_limit else None
+
+    def may_join(self, telegram_id: int, code: str) -> bool:
+        return not self.config.invite_code or code == self.config.invite_code or telegram_id in self.config.admin_ids
+
+    def admin_uids(self) -> set[str]:
+        return {self.db.uid(i) for i in self.config.admin_ids}
+
+    async def tell_admins(self, key: str, **values) -> None:
+        for admin in self.config.admin_ids:
+            user = self.db.user(self.db.uid(admin))
+            try:
+                await self.bot.send_message(admin, tr(user["lang"] if user else locales.DEFAULT, key, **values))
+            except TelegramAPIError as error:  # for example, this admin never opened the bot
+                log.info("admin message not delivered: %s", error)
+
+    async def send_digest(self) -> None:
+        if not self.db.digest_due(self.config.digest_hour):
+            return
+        today = self.db.today(self.admin_uids())
+        today["rating"] = "–" if today["rating"] is None else f"{today['rating']:.1f}"
+        await self.tell_admins("digest", limit=self.config.total_limit, **today)
 
     async def drop_keyboard(self, chat_id: int, message_id: int | None) -> None:
         if message_id is None:
@@ -81,7 +107,7 @@ class Service:
         sustainable = random.random() < SUSTAINABLE_SHARE
         sid = self.db.start_session(uid, mood, minutes, sustainable)
         context = {
-            "interests": self.db.interests(uid), "mood": t.MOODS[mood] if mood else None,
+            "interests": self.db.interests(uid), "mood": t.MOODS.get(mood),
             "minutes": minutes, "sustainable": sustainable,
         }
         session = self.live[uid] = Session(sid, uid, chat_id, self.db.user(uid)["lang"], context)
@@ -111,6 +137,8 @@ class Service:
         except AIError:
             self.db.event(session.uid, "ai_fail", session.id)
             text = self.from_stash(session)
+        if self.db.count_reply() == self.config.total_limit:
+            await self.tell_admins("limit_alert", limit=self.config.total_limit)
         text = text.replace("**", "")[:4000]
         session.history.append({"role": "assistant", "content": text})
         await self.drop_keyboard(session.chat_id, session.keyboard_message)
@@ -151,8 +179,9 @@ class Service:
             await asyncio.sleep(30)
             try:
                 await self.close_idle()
+                await self.send_digest()
             except Exception:
-                log.exception("idle check failed")
+                log.exception("background check failed")
 
 
 def _uid(service: Service, event: Message | CallbackQuery) -> str:
@@ -169,20 +198,27 @@ async def edit_text(call: CallbackQuery, text: str, keyboard=None) -> None:
         await call.message.answer(text, reply_markup=keyboard)
 
 
-async def ask_consent(message: Message, service: Service, lang: str) -> None:
+async def ask_consent(message: Message, service: Service, lang: str, person: int, code: str = "") -> None:
+    if not service.may_join(person, code):
+        await message.answer(tr(lang, "invite_only"))
+        return
     provider = locales.TEXTS[lang]["providers"][service.config.provider]
-    await message.answer(tr(lang, "consent", provider=provider), reply_markup=t.consent_kb(lang))
+    await message.answer(tr(lang, "consent", provider=provider), reply_markup=t.consent_kb(lang, code))
 
 
 # --- commands ---
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, service: Service):
+async def cmd_start(message: Message, command: CommandObject, service: Service):
+    lang, code = service.lang(message), command.args or ""
     if service.db.has_consent(_uid(service, message)):
-        lang = service.lang(message)
         await message.answer(tr(lang, "ready"), reply_markup=t.menu(lang))
+    elif not service.may_join(message.from_user.id, code):
+        await message.answer(tr(lang, "invite_only"))
     else:
-        await message.answer(locales.CHOOSE, reply_markup=t.language_kb())
+        # The code travels in the buttons: nothing is saved before consent.
+        code = code if code == service.config.invite_code else ""
+        await message.answer(locales.CHOOSE, reply_markup=t.language_kb(code))
 
 
 @router.message(Command("language"))
@@ -204,7 +240,7 @@ async def cmd_myid(message: Message, service: Service):
 async def cmd_interests(message: Message, service: Service):
     uid, lang = _uid(service, message), service.lang(message)
     if not service.db.has_consent(uid):
-        return await ask_consent(message, service, lang)
+        return await ask_consent(message, service, lang, message.from_user.id)
     await message.answer(
         tr(lang, "pick_interests"), reply_markup=t.interests_kb(lang, service.db.interests(uid))
     )
@@ -221,8 +257,17 @@ async def cmd_stats(message: Message, command: CommandObject, service: Service):
     if message.from_user.id not in service.config.admin_ids:
         return
     everyone = (command.args or "").strip().lower() == "all"
-    exclude = set() if everyone else {service.db.uid(i) for i in service.config.admin_ids}
+    exclude = set() if everyone else service.admin_uids()
     await message.answer(t.stats_text(service.db.stats(exclude), everyone))
+
+
+@router.message(Command("invite"))
+async def cmd_invite(message: Message, service: Service):
+    if message.from_user.id not in service.config.admin_ids:
+        return
+    link, code = f"https://t.me/{(await message.bot.me()).username}", service.config.invite_code
+    note = "Only people with this link can join:" if code else "INVITE_CODE is not set, so anyone can join:"
+    await message.answer(f"{note}\n{link}{'?start=' + code if code else ''}")
 
 
 @router.message(Command("export"))
@@ -238,13 +283,13 @@ async def cmd_export(message: Message, service: Service):
 @router.callback_query(F.data.startswith("lang:"))
 async def on_language(call: CallbackQuery, service: Service):
     await call.answer()
-    uid, lang = _uid(service, call), call.data.split(":")[1]
+    uid, (_, lang, *rest) = _uid(service, call), call.data.split(":")
     if lang not in locales.LANGUAGES:
         return
     await service.drop_keyboard(call.from_user.id, call.message.message_id)
     if not service.db.has_consent(uid):
         # Nothing is saved before consent, so the choice travels in the consent buttons.
-        return await ask_consent(call.message, service, lang)
+        return await ask_consent(call.message, service, lang, call.from_user.id, rest[0] if rest else "")
     service.db.set_language(uid, lang)
     service.db.event(uid, "language", value=lang)
     if session := service.live.get(uid):
@@ -265,6 +310,8 @@ async def on_consent(call: CallbackQuery, service: Service):
             await call.message.answer(tr(lang, "declined"))
         return
     if not service.db.has_consent(uid):
+        if not service.may_join(call.from_user.id, rest[1] if len(rest) > 1 else ""):
+            return await call.message.answer(tr(lang, "invite_only"))
         service.db.give_consent(uid, lang)
         service.db.event(uid, "consent", value=lang)
     lang = service.lang(call)
@@ -317,8 +364,8 @@ async def on_delete(call: CallbackQuery, service: Service):
 async def on_bored(message: Message, service: Service):
     lang = service.lang(message)
     if not service.db.has_consent(_uid(service, message)):
-        return await ask_consent(message, service, lang)
-    await message.answer(tr(lang, "pick_mood"), reply_markup=t.mood_kb(lang))
+        return await ask_consent(message, service, lang, message.from_user.id)
+    await message.answer(tr(lang, "pick_mood"), reply_markup=t.mood_kb(lang, service.config.streaks))
 
 
 @router.callback_query(F.data.startswith("mood:"))
@@ -338,17 +385,46 @@ async def on_time(call: CallbackQuery, service: Service):
     if mood not in t.MOODS or minutes not in t.TIMES:
         return
     if not service.db.has_consent(uid):
-        return await ask_consent(call.message, service, service.lang(call))
+        return await ask_consent(call.message, service, service.lang(call), call.from_user.id)
     if service.locks[uid].locked():
         return  # a second tap while the first one is still being answered
     async with service.locks[uid]:
         await service.drop_keyboard(call.from_user.id, call.message.message_id)
-        if service.over_limit(uid):
-            return await call.message.answer(tr(service.lang(call), "limit"))
+        if limit := service.limit_reached(uid):
+            return await call.message.answer(tr(service.lang(call), limit))
         session = await service.start(
             uid, call.from_user.id, "I'm bored. Offer me three options.", mood, minutes
         )
         await service.answer(session)
+
+
+async def start_challenge(event: Message | CallbackQuery, message: Message, service: Service) -> None:
+    uid, lang = _uid(service, event), service.lang(event)
+    if not service.config.streaks:
+        return
+    if not service.db.has_consent(uid):
+        return await ask_consent(message, service, lang, event.from_user.id)
+    if service.locks[uid].locked():
+        return
+    async with service.locks[uid]:
+        if limit := service.limit_reached(uid):
+            await message.answer(tr(lang, limit))
+            return
+        brief = CHALLENGES[date.fromisoformat(now()[:10]).toordinal() % len(CHALLENGES)]
+        opening = f"Run today's challenge with me, no options to choose from. The challenge: {brief}"
+        await service.answer(await service.start(uid, event.from_user.id, opening, "challenge"))
+
+
+@router.message(Command("challenge"))
+async def cmd_challenge(message: Message, service: Service):
+    await start_challenge(message, message, service)
+
+
+@router.callback_query(F.data == "challenge")
+async def on_challenge(call: CallbackQuery, service: Service):
+    await call.answer()
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    await start_challenge(call, call.message, service)
 
 
 @router.callback_query(F.data.startswith("else:"))
@@ -363,8 +439,8 @@ async def on_something_else(call: CallbackQuery, service: Service):
             await service.drop_keyboard(call.from_user.id, call.message.message_id)
             lang = service.lang(call)
             return await call.message.answer(tr(lang, "session_over"), reply_markup=t.menu(lang))
-        if service.over_limit(uid):
-            return await call.message.answer(tr(service.lang(call), "limit"))
+        if limit := service.limit_reached(uid):
+            return await call.message.answer(tr(service.lang(call), limit))
         service.db.count_reroll(uid, sid)
         session.offline_answer = None
         session.history.append(
@@ -400,6 +476,22 @@ async def on_rate(call: CallbackQuery, service: Service):
     service.db.rate(uid, int(sid), int(rating))
     lang = service.lang(call)
     await edit_text(call, tr(lang, "rated", stars="⭐" * int(rating)))
+    if int(rating) <= 3:
+        await call.message.answer(tr(lang, "ask_reason"), reply_markup=t.reasons_kb(lang, int(sid)))
+    else:
+        await call.message.answer(tr(lang, "ask_replaced"), reply_markup=t.replaced_kb(lang, int(sid)))
+
+
+@router.callback_query(F.data.startswith("why:"))
+async def on_reason(call: CallbackQuery, service: Service):
+    await call.answer()
+    _, sid, reason = call.data.split(":")
+    uid, lang = _uid(service, call), service.lang(call)
+    row = service.db.session(int(sid), uid)
+    if not row or row["low_reason"] is not None or reason not in t.REASONS:
+        return
+    service.db.set_low_reason(uid, int(sid), reason)
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
     await call.message.answer(tr(lang, "ask_replaced"), reply_markup=t.replaced_kb(lang, int(sid)))
 
 
@@ -414,14 +506,17 @@ async def on_replaced(call: CallbackQuery, service: Service):
     service.db.set_replaced(uid, int(sid), answer)
     await service.drop_keyboard(call.from_user.id, call.message.message_id)
     lang = service.lang(call)
-    await call.message.answer(tr(lang, "thanks"), reply_markup=t.menu(lang))
+    text = tr(lang, "thanks")
+    if service.config.streaks and (days := service.db.streak(uid)) >= 2:
+        text += "\n\n" + tr(lang, "streak", days=days)
+    await call.message.answer(text, reply_markup=t.menu(lang))
 
 
 @router.message(F.text)
 async def on_text(message: Message, service: Service):
     uid, lang = _uid(service, message), service.lang(message)
     if not service.db.has_consent(uid):
-        return await ask_consent(message, service, lang)
+        return await ask_consent(message, service, lang, message.from_user.id)
     if message.text.startswith("/"):
         return await message.answer(tr(lang, "unknown_command"))
     if len(message.text) > MAX_INPUT:
@@ -429,8 +524,8 @@ async def on_text(message: Message, service: Service):
     async with service.locks[uid]:
         if not service.db.has_consent(uid):
             return  # data was deleted while this message waited
-        if service.over_limit(uid):
-            return await message.answer(tr(lang, "limit"))
+        if limit := service.limit_reached(uid):
+            return await message.answer(tr(lang, limit))
         session = service.live.get(uid)
         if session:
             session.history.append({"role": "user", "content": message.text})
