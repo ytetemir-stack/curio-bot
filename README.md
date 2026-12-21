@@ -1,0 +1,92 @@
+<img src="avatar.jpg" width="120" alt="CURIO avatar">
+
+# CURIO
+
+A Telegram bot for students who are bored and about to scroll. The AI runs the activity inside the chat: quizzes, mini-lessons, riddles, shared stories. It records the pilot metrics as people use it.
+
+It speaks Kazakh, Russian and English. People choose on `/start` and can switch with `/language`.
+
+Try it: [@curio_innotech_bot](https://t.me/curio_innotech_bot)
+
+## Team
+
+A student project from INNOTECH, Almaty.
+
+- **Anuar**: the first prototype and the pitch
+- **Temirlan**: this version and its deployment
+- **Danial**, **Bauyrzhan**, **Arsen**: team members
+
+The code was written with [Claude Code](https://claude.com/claude-code).
+
+## Run it locally
+
+You need Python 3.10 or newer.
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
+2. Get an API key for one AI provider: Claude in the [Claude Console](https://platform.claude.com) (paid), or Gemini in [AI Studio](https://aistudio.google.com) (has a free tier). Set `AI_PROVIDER` to match.
+3. Windows: double-click `run.bat`. The first run installs everything and opens `.env` for you to fill in. Run it again after saving.
+
+   macOS and Linux:
+
+   ```bash
+   python3 -m venv .venv && source .venv/bin/activate
+   pip install -r requirements.txt
+   cp .env.example .env   # then fill it in
+   python bot.py
+   ```
+4. Send `/myid` to the bot, put the number in `ADMIN_IDS`, and restart.
+
+Only one copy of the bot can run per token. `Conflict: terminated by other getUpdates request` means another copy is still running somewhere.
+
+## Admin commands
+
+- `/stats` shows the three indicators against their thresholds, without admins' own sessions. `/stats all` includes them.
+- `/export` sends `users.csv`, `sessions.csv` and `events.csv`.
+
+| Indicator | Measured as | Success | Iterate | Rethink |
+|---|---|---|---|---|
+| Usefulness | rated sessions with 4–5 | ≥70% | 50–69% | <50% |
+| Engagement | finished sessions with 3+ messages | ≥60% | 40–59% | <40% |
+| Return | participants active on 3+ days | ≥50% | 30–49% | <30% |
+
+The thresholds are in `stats_text` in `texts.py`.
+
+## Data
+
+Stored: a salted hash of the Telegram ID, language, interests, button presses, message counts and ratings. Message texts and names are not stored. Conversations are kept in memory, so a restart ends open sessions. Messages are sent to the AI provider; the consent text says so.
+
+## Deploy to a server with Docker
+
+From the bot's folder, with `.env` filled in:
+
+```bash
+bash deploy/run.sh              # install or update
+bash deploy/run.sh --restart    # after editing .env
+bash deploy/run.sh --rollback   # previous image
+```
+
+The container is named `curio-bot` and starts again after a crash or a reboot. The database is `data/curio.db`; the script sets `DB_PATH` itself and copies the database to `backups/` before each start.
+
+## Deploy to Railway
+
+1. Push this folder to a GitHub repository. `.env` is ignored by git; keep it that way.
+2. In Railway, create a project from the repository. It builds from the `Dockerfile`.
+3. Attach a volume mounted at `/data` and set `DB_PATH=/data/curio.db`. Without it, every redeploy erases the pilot data.
+4. Add the other variables from `.env` and use one replica.
+5. Stop the local copy.
+
+## AI provider
+
+`AI_PROVIDER` is `claude` or `gemini`; the consent text changes with it. `AI_MODELS` is the list of models to try in order. Naming the same model twice gives it a second attempt before the bot falls back to `fallback.json`.
+
+## Languages
+
+Texts are in `locales.py`, offline activities in `fallback.json`, and the language instruction for the model in `ai.py` (`LANGUAGE`). To add a language, extend all three; the tests check that every language has the same texts.
+
+## Tests
+
+```bash
+python -m unittest discover tests
+```
+
+They use a fake Telegram and a fake AI, so no keys are needed.

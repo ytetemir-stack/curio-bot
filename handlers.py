@@ -1,0 +1,447 @@
+"""Telegram handlers and live sessions."""
+import asyncio
+import json
+import logging
+import random
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from aiogram import Bot, F, Router
+from aiogram.enums import ChatType
+from aiogram.exceptions import TelegramAPIError
+from aiogram.filters import Command, CommandObject, CommandStart
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
+from aiogram.utils.chat_action import ChatActionSender
+
+import locales
+import texts as t
+from ai import AI, LANGUAGE, AIError, system_prompt
+from config import Config
+from db import DB
+from texts import tr
+
+log = logging.getLogger("curio")
+router = Router()
+router.message.filter(F.chat.type == ChatType.PRIVATE)
+
+SUSTAINABLE_SHARE = 0.3
+MAX_INPUT = 1000
+STASH = json.loads(Path(__file__).with_name("fallback.json").read_text(encoding="utf-8"))
+
+
+@dataclass
+class Session:
+    id: int
+    uid: str
+    chat_id: int
+    lang: str
+    context: dict  # interests, mood, minutes, sustainable
+    history: list[dict] = field(default_factory=list)
+    messages: int = 0
+    last_seen: float = field(default_factory=time.monotonic)
+    keyboard_message: int | None = None
+    offline_answer: str | None = None
+    language_changed: bool = False
+    stash: list[dict] = field(default_factory=list)
+
+    @property
+    def system(self) -> str:
+        return system_prompt(**self.context, lang=self.lang)
+
+
+class Service:
+    """Live conversations. They stay in memory because message texts are never stored."""
+
+    def __init__(self, bot: Bot, db: DB, ai: AI, config: Config):
+        self.bot, self.db, self.ai, self.config = bot, db, ai, config
+        self.live: dict[str, Session] = {}
+        # One lock per person keeps fast double taps and messages in order.
+        self.locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def lang(self, event: Message | CallbackQuery) -> str:
+        user = self.db.user(self.db.uid(event.from_user.id))
+        return user["lang"] if user else t.from_telegram(event.from_user.language_code)
+
+    def over_limit(self, uid: str) -> bool:
+        return self.db.requests_today(uid) >= self.config.daily_limit
+
+    async def drop_keyboard(self, chat_id: int, message_id: int | None) -> None:
+        if message_id is None:
+            return
+        try:
+            await self.bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id, reply_markup=None)
+        except TelegramAPIError:
+            pass  # already removed, or the message is gone
+
+    async def start(self, uid: str, chat_id: int, opening: str, mood: str | None = None,
+                    minutes: str | None = None) -> Session:
+        await self.end(uid, "new_session")
+        sustainable = random.random() < SUSTAINABLE_SHARE
+        sid = self.db.start_session(uid, mood, minutes, sustainable)
+        context = {
+            "interests": self.db.interests(uid), "mood": t.MOODS[mood] if mood else None,
+            "minutes": minutes, "sustainable": sustainable,
+        }
+        session = self.live[uid] = Session(sid, uid, chat_id, self.db.user(uid)["lang"], context)
+        session.history.append({"role": "user", "content": opening})
+        return session
+
+    async def end(self, uid: str, reason: str) -> Session | None:
+        session = self.live.pop(uid, None)
+        if session:
+            self.db.end_session(uid, session.id, reason)
+            await self.drop_keyboard(session.chat_id, session.keyboard_message)
+        return session
+
+    async def answer(self, session: Session) -> None:
+        """Generate and send the reply to the last message in the history."""
+        if session.language_changed:
+            # The system prompt alone loses to a conversation already going in another language.
+            session.history[-1]["content"] += (
+                f"\n\n[The person has just switched the language. Reply in {LANGUAGE[session.lang]} from now on.]"
+            )
+            session.language_changed = False
+        try:
+            async with ChatActionSender.typing(chat_id=session.chat_id, bot=self.bot):
+                text, ms = await self.ai.reply(session.system, session.history)
+            self.db.event(session.uid, "ai_ok", session.id, ms)
+            session.offline_answer = None
+        except AIError:
+            self.db.event(session.uid, "ai_fail", session.id)
+            text = self.from_stash(session)
+        text = text.replace("**", "")[:4000]
+        session.history.append({"role": "assistant", "content": text})
+        await self.drop_keyboard(session.chat_id, session.keyboard_message)
+        session.keyboard_message = None
+        sent = await self.bot.send_message(session.chat_id, text, reply_markup=t.session_kb(session.lang, session.id))
+        session.keyboard_message = sent.message_id
+        session.last_seen = time.monotonic()
+
+    @staticmethod
+    def from_stash(session: Session) -> str:
+        intro = tr(session.lang, "offline_answer", answer=session.offline_answer) if session.offline_answer else ""
+        if not session.stash:
+            items = STASH[session.lang]
+            session.stash = random.sample(items, len(items))
+        item = session.stash.pop()
+        session.offline_answer = item["answer"]
+        return intro + tr(session.lang, "offline", question=item["question"])
+
+    async def close_idle(self) -> None:
+        limit = self.config.idle_minutes * 60
+        for uid, session in list(self.live.items()):
+            if time.monotonic() - session.last_seen < limit or self.locks[uid].locked():
+                continue
+            async with self.locks[uid]:
+                if self.live.get(uid) is not session:
+                    continue
+                await self.end(uid, "idle")
+                if session.messages:
+                    try:
+                        await self.bot.send_message(
+                            session.chat_id, tr(session.lang, "rate_idle"), reply_markup=t.rating_kb(session.id)
+                        )
+                    except TelegramAPIError as error:  # for example, the person blocked the bot
+                        log.info("idle message not delivered: %s", error)
+
+    async def idle_loop(self) -> None:
+        while True:
+            await asyncio.sleep(30)
+            try:
+                await self.close_idle()
+            except Exception:
+                log.exception("idle check failed")
+
+
+def _uid(service: Service, event: Message | CallbackQuery) -> str:
+    return service.db.uid(event.from_user.id)
+
+
+async def edit_text(call: CallbackQuery, text: str, keyboard=None) -> None:
+    """Edit the tapped message by ID: Telegram sends no editable message object for old ones."""
+    try:
+        await call.bot.edit_message_text(
+            text=text, chat_id=call.from_user.id, message_id=call.message.message_id, reply_markup=keyboard
+        )
+    except TelegramAPIError:
+        await call.message.answer(text, reply_markup=keyboard)
+
+
+async def ask_consent(message: Message, service: Service, lang: str) -> None:
+    provider = locales.TEXTS[lang]["providers"][service.config.provider]
+    await message.answer(tr(lang, "consent", provider=provider), reply_markup=t.consent_kb(lang))
+
+
+# --- commands ---
+
+@router.message(CommandStart())
+async def cmd_start(message: Message, service: Service):
+    if service.db.has_consent(_uid(service, message)):
+        lang = service.lang(message)
+        await message.answer(tr(lang, "ready"), reply_markup=t.menu(lang))
+    else:
+        await message.answer(locales.CHOOSE, reply_markup=t.language_kb())
+
+
+@router.message(Command("language"))
+async def cmd_language(message: Message):
+    await message.answer(locales.CHOOSE, reply_markup=t.language_kb())
+
+
+@router.message(Command("help"))
+async def cmd_help(message: Message, service: Service):
+    await message.answer(tr(service.lang(message), "help", idle=f"{service.config.idle_minutes:g}"))
+
+
+@router.message(Command("myid"))
+async def cmd_myid(message: Message, service: Service):
+    await message.answer(tr(service.lang(message), "my_id", id=message.from_user.id))
+
+
+@router.message(Command("interests"))
+async def cmd_interests(message: Message, service: Service):
+    uid, lang = _uid(service, message), service.lang(message)
+    if not service.db.has_consent(uid):
+        return await ask_consent(message, service, lang)
+    await message.answer(
+        tr(lang, "pick_interests"), reply_markup=t.interests_kb(lang, service.db.interests(uid))
+    )
+
+
+@router.message(Command("delete"))
+async def cmd_delete(message: Message, service: Service):
+    lang = service.lang(message)
+    await message.answer(tr(lang, "delete_ask"), reply_markup=t.delete_kb(lang))
+
+
+@router.message(Command("stats"))
+async def cmd_stats(message: Message, command: CommandObject, service: Service):
+    if message.from_user.id not in service.config.admin_ids:
+        return
+    everyone = (command.args or "").strip().lower() == "all"
+    exclude = set() if everyone else {service.db.uid(i) for i in service.config.admin_ids}
+    await message.answer(t.stats_text(service.db.stats(exclude), everyone))
+
+
+@router.message(Command("export"))
+async def cmd_export(message: Message, service: Service):
+    if message.from_user.id not in service.config.admin_ids:
+        return
+    for name, content in service.db.export().items():
+        await message.answer_document(BufferedInputFile(content, name))
+
+
+# --- onboarding ---
+
+@router.callback_query(F.data.startswith("lang:"))
+async def on_language(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid, lang = _uid(service, call), call.data.split(":")[1]
+    if lang not in locales.LANGUAGES:
+        return
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    if not service.db.has_consent(uid):
+        # Nothing is saved before consent, so the choice travels in the consent buttons.
+        return await ask_consent(call.message, service, lang)
+    service.db.set_language(uid, lang)
+    service.db.event(uid, "language", value=lang)
+    if session := service.live.get(uid):
+        session.lang, session.language_changed = lang, True
+        session.stash, session.offline_answer = [], None
+    await call.message.answer(tr(lang, "language_set"), reply_markup=t.menu(lang))
+
+
+@router.callback_query(F.data.startswith("consent:"))
+async def on_consent(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid = _uid(service, call)
+    _, answer, *rest = call.data.split(":")
+    lang = rest[0] if rest and rest[0] in locales.LANGUAGES else service.lang(call)
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    if answer == "no":
+        if not service.db.has_consent(uid):
+            await call.message.answer(tr(lang, "declined"))
+        return
+    if not service.db.has_consent(uid):
+        service.db.give_consent(uid, lang)
+        service.db.event(uid, "consent", value=lang)
+    lang = service.lang(call)
+    await call.message.answer(
+        tr(lang, "pick_interests"), reply_markup=t.interests_kb(lang, service.db.interests(uid))
+    )
+
+
+@router.callback_query(F.data.startswith("int:"))
+async def on_interest(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid, key = _uid(service, call), call.data.split(":")[1]
+    if key not in t.INTERESTS or not service.db.has_consent(uid):
+        return
+    chosen = service.db.interests(uid)
+    chosen.remove(key) if key in chosen else chosen.append(key)
+    service.db.set_interests(uid, chosen)
+    try:
+        await call.bot.edit_message_reply_markup(
+            chat_id=call.from_user.id, message_id=call.message.message_id, reply_markup=t.interests_kb(service.lang(call), chosen)
+        )
+    except TelegramAPIError:
+        pass  # two fast taps can produce an identical keyboard
+
+
+@router.callback_query(F.data == "int_done")
+async def on_interests_done(call: CallbackQuery, service: Service):
+    await call.answer()
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    lang = service.lang(call)
+    await call.message.answer(tr(lang, "ready"), reply_markup=t.menu(lang))
+
+
+@router.callback_query(F.data.startswith("del:"))
+async def on_delete(call: CallbackQuery, service: Service):
+    await call.answer()
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    if call.data != "del:yes":
+        return
+    uid, lang = _uid(service, call), service.lang(call)
+    async with service.locks[uid]:
+        await service.end(uid, "deleted")
+        service.db.delete_user(uid)
+    await call.message.answer(tr(lang, "deleted"))
+
+
+# --- session ---
+
+@router.message(F.text.in_(t.BORED))
+async def on_bored(message: Message, service: Service):
+    lang = service.lang(message)
+    if not service.db.has_consent(_uid(service, message)):
+        return await ask_consent(message, service, lang)
+    await message.answer(tr(lang, "pick_mood"), reply_markup=t.mood_kb(lang))
+
+
+@router.callback_query(F.data.startswith("mood:"))
+async def on_mood(call: CallbackQuery, service: Service):
+    await call.answer()
+    mood, lang = call.data.split(":")[1], service.lang(call)
+    if mood in t.MOODS:
+        label = locales.TEXTS[lang]["moods"][mood]
+        await edit_text(call, f"{label}\n\n{tr(lang, 'pick_time')}", t.time_kb(lang, mood))
+
+
+@router.callback_query(F.data.startswith("time:"))
+async def on_time(call: CallbackQuery, service: Service):
+    await call.answer()
+    _, mood, minutes = call.data.split(":")
+    uid = _uid(service, call)
+    if mood not in t.MOODS or minutes not in t.TIMES:
+        return
+    if not service.db.has_consent(uid):
+        return await ask_consent(call.message, service, service.lang(call))
+    if service.locks[uid].locked():
+        return  # a second tap while the first one is still being answered
+    async with service.locks[uid]:
+        await service.drop_keyboard(call.from_user.id, call.message.message_id)
+        if service.over_limit(uid):
+            return await call.message.answer(tr(service.lang(call), "limit"))
+        session = await service.start(
+            uid, call.from_user.id, "I'm bored. Offer me three options.", mood, minutes
+        )
+        await service.answer(session)
+
+
+@router.callback_query(F.data.startswith("else:"))
+async def on_something_else(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid, sid = _uid(service, call), int(call.data.split(":")[1])
+    if service.locks[uid].locked():
+        return
+    async with service.locks[uid]:
+        session = service.live.get(uid)
+        if not session or session.id != sid:
+            await service.drop_keyboard(call.from_user.id, call.message.message_id)
+            lang = service.lang(call)
+            return await call.message.answer(tr(lang, "session_over"), reply_markup=t.menu(lang))
+        if service.over_limit(uid):
+            return await call.message.answer(tr(service.lang(call), "limit"))
+        service.db.count_reroll(uid, sid)
+        session.offline_answer = None
+        session.history.append(
+            {"role": "user", "content": "Something else, please. Offer three new options, different from before."}
+        )
+        await service.answer(session)
+
+
+@router.callback_query(F.data.startswith("fin:"))
+async def on_finish(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid, sid = _uid(service, call), int(call.data.split(":")[1])
+    async with service.locks[uid]:
+        await service.drop_keyboard(call.from_user.id, call.message.message_id)
+        session = service.live.get(uid)
+        if session and session.id == sid:
+            await service.end(uid, "finish")
+            return await call.message.answer(tr(service.lang(call), "rate"), reply_markup=t.rating_kb(sid))
+        # The bot restarted mid-session: it can still be rated once.
+        row = service.db.session(sid, uid)
+        if row and row["end_reason"] == "bot_restart" and row["rating"] is None:
+            return await call.message.answer(tr(service.lang(call), "rate"), reply_markup=t.rating_kb(sid))
+
+
+@router.callback_query(F.data.startswith("rate:"))
+async def on_rate(call: CallbackQuery, service: Service):
+    await call.answer()
+    _, sid, rating = call.data.split(":")
+    uid = _uid(service, call)
+    row = service.db.session(int(sid), uid)
+    if not row or row["rating"] is not None or rating not in "12345":
+        return
+    service.db.rate(uid, int(sid), int(rating))
+    lang = service.lang(call)
+    await edit_text(call, tr(lang, "rated", stars="⭐" * int(rating)))
+    await call.message.answer(tr(lang, "ask_replaced"), reply_markup=t.replaced_kb(lang, int(sid)))
+
+
+@router.callback_query(F.data.startswith("repl:"))
+async def on_replaced(call: CallbackQuery, service: Service):
+    await call.answer()
+    _, sid, answer = call.data.split(":")
+    uid = _uid(service, call)
+    row = service.db.session(int(sid), uid)
+    if not row or row["replaced_scrolling"] is not None or answer not in t.REPLACED:
+        return
+    service.db.set_replaced(uid, int(sid), answer)
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    lang = service.lang(call)
+    await call.message.answer(tr(lang, "thanks"), reply_markup=t.menu(lang))
+
+
+@router.message(F.text)
+async def on_text(message: Message, service: Service):
+    uid, lang = _uid(service, message), service.lang(message)
+    if not service.db.has_consent(uid):
+        return await ask_consent(message, service, lang)
+    if message.text.startswith("/"):
+        return await message.answer(tr(lang, "unknown_command"))
+    if len(message.text) > MAX_INPUT:
+        return await message.answer(tr(lang, "too_long"))
+    async with service.locks[uid]:
+        if not service.db.has_consent(uid):
+            return  # data was deleted while this message waited
+        if service.over_limit(uid):
+            return await message.answer(tr(lang, "limit"))
+        session = service.live.get(uid)
+        if session:
+            session.history.append({"role": "user", "content": message.text})
+        else:
+            session = await service.start(uid, message.chat.id, message.text)
+        session.last_seen = time.monotonic()
+        session.messages += 1
+        service.db.count_message(uid, session.id)
+        await service.answer(session)
+
+
+@router.message()
+async def on_other(message: Message, service: Service):
+    await message.answer(tr(service.lang(message), "text_only"))
