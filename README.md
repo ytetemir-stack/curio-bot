@@ -34,7 +34,7 @@ A student project from INNOTECH, Almaty.
 
 - **Anuar**: the first prototype and the pitch
 - **Temirlan**: this version and its deployment
-- **Bauyrzhan**, **Arsen**: team members
+- **Bauyrzhan**, **Arsen**, **Aruna**: team members
 
 The code was written with [Claude Code](https://claude.com/claude-code).
 
