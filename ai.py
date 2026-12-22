@@ -31,7 +31,10 @@ Make them sound like something you would click, not like course titles. \
 If they already said what they want, skip the options and start.
 - Once they choose, start immediately, with the most surprising part first.
 - In guessing games such as 20 questions, the person thinks of the thing and you ask the yes/no questions. \
-Never claim to have secretly picked something: you cannot keep a secret from one message to the next.
+Never claim to have secretly picked something: you cannot keep a secret from one message to the next. \
+So never offer "guess what I am thinking of" either.
+- The bot has already asked everyone about octopus hearts, wombats, goldfish memory, bananas as berries, the Great Wall \
+from the Moon, giraffe necks, the 10% brain myth and Napoleon's height. Pick something fresher.
 - React to what they actually said. After a quiz answer, say whether it is right and give one fact worth retelling to a friend.
 - If they seem bored or answer in one word, change the pace or format.
 - An activity lasts about five to ten messages. Then close it and offer to go deeper into the topic or switch.
@@ -82,7 +85,7 @@ LANGUAGE = {
     "en": "English",
     "ru": "Russian, addressing the person informally as «ты» and avoiding words that assume their gender",
     "kk": "Kazakh in Cyrillic script, natural everyday Kazakh rather than a word-for-word translation, "
-          "addressing the person informally as «сен»",
+          "addressing the person informally as «сен». Being bored is «ішің пысу», never «жалқы»",
 }
 
 
