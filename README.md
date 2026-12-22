@@ -20,6 +20,14 @@ Try it: [join the pilot](https://t.me/curio_innotech_bot?start=866eb3e1f790). Ne
 
 These are drawn mock-ups, not screen recordings: the menus and messages use the bot's own texts, while the AI replies and progress numbers are examples.
 
+## Pilot results
+
+**Telegram.** Of 17 participants, 16 started at least one session. The bot recorded **18 completed sessions** in total. Eleven participants replied at least once, and five replied three or more times. Admin accounts were excluded.
+
+**Usefulness and return.** Six of eight ratings were 4 or 5 out of 5 (75%). When asked if they would use CURIO again, four people chose “maybe” and one chose “no”. These five answers tell us how people felt, but they cannot establish how many will return.
+
+**Google Forms.** We received **21 anonymous survey responses**. Thirteen respondents reported spending more than five hours a day on social media. We could not match individual responses to Telegram sessions, so we report the two counts separately.
+
 ## Team
 
 A student project from INNOTECH, Almaty.
