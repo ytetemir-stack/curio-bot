@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     rerolls INTEGER NOT NULL DEFAULT 0,
     rating INTEGER,
     replaced_scrolling TEXT,
-    low_reason TEXT
+    low_reason TEXT,
+    would_return TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,6 +84,7 @@ class DB:
         # Columns added after the first release.
         self._add_column("users", "lang", "TEXT NOT NULL DEFAULT 'en'")
         self._add_column("sessions", "low_reason", "TEXT")
+        self._add_column("sessions", "would_return", "TEXT")
         for row in self.con.execute("SELECT uid, chat_id FROM reminders").fetchall():
             if str(row["chat_id"]).isdigit():  # saved before IDs were encrypted
                 self.con.execute("UPDATE reminders SET chat_id=? WHERE uid=?",
@@ -286,6 +288,15 @@ class DB:
         self.con.execute("UPDATE sessions SET replaced_scrolling=? WHERE id=? AND uid=?", (answer, sid, uid))
         self.event(uid, "replaced_scrolling", sid, answer)
 
+    def set_would_return(self, uid: str, sid: int, answer: str) -> None:
+        self.con.execute("UPDATE sessions SET would_return=? WHERE id=? AND uid=?", (answer, sid, uid))
+        self.event(uid, "would_return", sid, answer)
+
+    def asked_would_return(self, uid: str) -> bool:
+        return self.con.execute(
+            "SELECT 1 FROM sessions WHERE uid=? AND would_return IS NOT NULL", (uid,)
+        ).fetchone() is not None
+
     # analysis
     def stats(self, exclude: set[str] = frozenset()) -> dict:
         marks = ",".join("?" * len(exclude))
@@ -305,6 +316,9 @@ class DB:
                       AVG(rating) AS avg_rating,
                       COUNT(replaced_scrolling) AS answered,
                       COALESCE(SUM(replaced_scrolling='yes'),0) AS replaced,
+                      COUNT(DISTINCT CASE WHEN messages>0 THEN uid END) AS tried,
+                      COUNT(would_return) AS again_answered,
+                      COALESCE(SUM(would_return='yes'),0) AS again_yes,
                       AVG(CASE WHEN is_sustainable=1 THEN rating END) AS eco_rating,
                       AVG(CASE WHEN is_sustainable=0 THEN rating END) AS regular_rating
                FROM sessions WHERE ended_at IS NOT NULL AND {skip}"""
@@ -367,7 +381,8 @@ class DB:
             "sessions": """SELECT id, person(uid) AS person, mood, minutes, is_sustainable,
                                   substr(started_at,1,13)||':00' AS started,
                                   ROUND((julianday(ended_at)-julianday(started_at))*1440, 1) AS duration_min,
-                                  end_reason, messages, rerolls, rating, replaced_scrolling, low_reason
+                                  end_reason, messages, rerolls, rating, replaced_scrolling, low_reason,
+                                  would_return
                            FROM sessions ORDER BY id""",
             "events": "SELECT substr(ts,1,13)||':00' AS time, person(uid) AS person, type, session_id, value "
                       "FROM events ORDER BY id",

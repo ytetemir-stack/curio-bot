@@ -1,12 +1,24 @@
-<img src="avatar.jpg" width="120" alt="CURIO avatar">
+![CURIO: play, learn or make something in Telegram instead of scrolling](docs/media/cover.jpg)
 
 # CURIO
 
-A Telegram bot for students who are bored and about to scroll. The AI runs the activity inside the chat: quizzes, mini-lessons, riddles, shared stories. It records the pilot metrics as people use it.
+A Telegram bot for students who are bored and about to scroll. The AI runs the activity inside the chat: quizzes, mini-lessons, riddles, shared stories. Messages are short, answers are a tap away, and the mascot sends memes. It records the pilot metrics as people use it.
 
-It speaks Kazakh, Russian and English. People choose on `/start` and can switch with `/language`.
+It speaks Kazakh, Russian and English. It starts in the language of the person's Telegram app; they can switch on the first screen or with `/language`.
 
 Try it: [join the pilot](https://t.me/curio_innotech_bot?start=866eb3e1f790). New people can get in only through this link.
+
+## Demo
+
+[![CURIO demo: from "I'm bored" to a riddle, a rating and a streak](docs/media/curio-demo.gif)](docs/media/curio-demo.mp4)
+
+[Watch it in full quality with sound](docs/media/curio-demo.mp4) (37 seconds).
+
+| Consent first | A warm-up right away | Play in the chat | Streaks and badges | In Kazakh |
+|---|---|---|---|---|
+| ![Consent screen with a meme](docs/media/consent.jpg) | ![Two facts and a lie](docs/media/hook.jpg) | ![A riddle in the chat](docs/media/play.jpg) | ![Progress and badges](docs/media/progress.jpg) | ![Mood menu in Kazakh](docs/media/kazakh.jpg) |
+
+These are drawn mock-ups, not screen recordings: the menus and messages use the bot's own texts, while the AI replies and progress numbers are examples.
 
 ## Team
 
@@ -56,6 +68,20 @@ Every day at `DIGEST_HOUR` (Almaty time) admins get a summary of the day. After 
 
 `TOTAL_DAILY_LIMIT` caps AI replies for everyone together, and with them the bill. Admins get a message when it is reached.
 
+`/stats` also shows how many people tried an activity (wrote or tapped at least one answer; goal 20), how many would use CURIO again (asked once, after the first rated session) and how often it replaced scrolling (asked after later sessions).
+
+A tap on an answer button counts as a message, so Engagement is not comparable with data from versions that had no answer buttons. Half of the sessions get a sustainability angle (`SUSTAINABLE_SHARE` in `handlers.py`; 30% in earlier versions).
+
+## The first minute
+
+Everything before the first game is there to keep people from leaving:
+
+1. One consent screen in the person's language.
+2. A warm-up: two facts and a lie (`hooks.json`). It needs no AI, so the answer is instant.
+3. A mood, then three ideas on buttons. Interests are optional and live in the mood menu.
+
+The model ends a message with `[[answer | answer]]` to get answer buttons and with `((win))`, `((fail))` or `((wow))` to get a meme; `unpack` in `ai.py` reads both. Memes are in `memes/`, one file per language, and appear at most once in four messages. `MEMES=off` turns them off.
+
 ## Coming back
 
 Streaks, badges (`/me`), the challenge of the day (`challenges.json`) and a daily reminder (`/remind`, at `REMIND_HOUR`) encourage people to come back. Reminders are opt-in, skip days when the person has already been in, and switch themselves off when three in a row go unanswered.
@@ -100,7 +126,7 @@ The container is named `curio-bot` and starts again after a crash or a reboot. T
 
 ## Languages
 
-Texts are in `locales.py`, offline activities in `fallback.json`, and the language instruction for the model in `ai.py` (`LANGUAGE`). To add a language, extend all three; the tests check that every language has the same texts.
+Texts are in `locales.py`, warm-ups in `hooks.json`, offline activities in `fallback.json`, pictures in `memes/`, and the language instruction for the model in `ai.py` (`LANGUAGE`). To add a language, extend all five; the tests check that every language has the same texts.
 
 ## Tests
 

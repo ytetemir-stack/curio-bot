@@ -12,8 +12,8 @@ MOODS = {
     "relax": "wants to slow down and relax",
     "fun": "wants to have fun",
 }
-TIMES = tuple(EN["times"])
 REPLACED = tuple(EN["replaced"])
+AGAIN = tuple(EN["again"])
 REASONS = tuple(EN["reasons"])
 BORED = {texts["bored"] for texts in TEXTS.values()}
 
@@ -53,7 +53,16 @@ def language_kb(invite: str = ""):
 def consent_kb(lang: str, invite: str = ""):
     return _inline([
         (tr(lang, "yes_in"), f"consent:yes:{lang}:{invite}"), (tr(lang, "no_thanks"), f"consent:no:{lang}")
-    ])
+    ], [(name, f"lang:{code}:{invite}") for code, name in LANGUAGES.items() if code != lang])
+
+
+def hook_kb(number: int, turn: int):
+    return _inline([(str(n), f"hook:{number}:{turn}:{n}") for n in (1, 2, 3)])
+
+
+def hook_next_kb(lang: str, number: int, turn: int, last: bool):
+    play = (tr(lang, "hook_play"), "moods")
+    return _inline([play] if last else [(tr(lang, "hook_more"), f"more:{number}:{turn}"), play])
 
 
 def interests_kb(lang: str, chosen: list[str]):
@@ -63,18 +72,19 @@ def interests_kb(lang: str, chosen: list[str]):
 
 
 def mood_kb(lang: str, challenge: bool):
-    rows = _pairs([(TEXTS[lang]["moods"][key], f"mood:{key}") for key in MOODS])
+    moods = [(TEXTS[lang]["moods"][key], f"mood:{key}") for key in MOODS]
+    rows = _pairs([*moods, (tr(lang, "surprise"), "mood:any")])
     if challenge:
         rows.append([(tr(lang, "challenge"), "challenge")])
-    return _inline(*rows)
+    return _inline(*rows, [(tr(lang, "my_interests"), "interests")])
 
 
-def time_kb(lang: str, mood: str):
-    return _inline([(TEXTS[lang]["times"][key], f"time:{mood}:{key}") for key in TIMES])
-
-
-def session_kb(lang: str, sid: int):
-    return _inline([(tr(lang, "else"), f"else:{sid}"), (tr(lang, "finish"), f"fin:{sid}")])
+def session_kb(lang: str, sid: int, options: list[str] = (), turn: int = 0):
+    """Answer buttons for this message, then the two that are always there."""
+    answers = [(text[:60], f"pick:{sid}:{turn}:{i}") for i, text in enumerate(options)]
+    short = len(answers) <= 4 and sum(len(text) for text, _ in answers) <= 24
+    rows = [answers] if answers and short else [[answer] for answer in answers]
+    return _inline(*rows, [(tr(lang, "else"), f"else:{sid}"), (tr(lang, "finish"), f"fin:{sid}")])
 
 
 def rating_kb(sid: int):
@@ -83,6 +93,10 @@ def rating_kb(sid: int):
 
 def replaced_kb(lang: str, sid: int):
     return _inline([(TEXTS[lang]["replaced"][key], f"repl:{sid}:{key}") for key in REPLACED])
+
+
+def again_kb(lang: str, sid: int):
+    return _inline([(TEXTS[lang]["again"][key], f"again:{sid}:{key}") for key in AGAIN])
 
 
 def reasons_kb(lang: str, sid: int):
@@ -124,6 +138,8 @@ def stats_text(s: dict, everyone: bool) -> str:
         f"Engagement, 3+ messages (goal 60%): {_verdict(s['engaged'], s['ended'], 60, 40)}",
         f"Return, 3+ active days (goal 50%): {_verdict(s['returned'], s['users'], 50, 30)}",
         "",
+        f"Tried an activity: {s['tried']} people (goal 20)",
+        f"Would use CURIO again: {s['again_yes']}/{s['again_answered']} said yes",
         f"Replaced scrolling: {s['replaced']}/{s['answered']} said yes",
         "Why rated 1–3: " + (", ".join(f"{EN['reasons'].get(k, k)} {n}" for k, n in s["reasons"]) or "–"),
         f"Average rating: {num(s['avg_rating'])}",

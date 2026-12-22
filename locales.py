@@ -12,8 +12,8 @@ CHOOSE = "Тілді таңдаңыз\nВыберите язык\nChoose your la
 EN = {
     "bored": "😴 I'm bored",
     "placeholder": "Write me anything…",
-    "yes_in": "✅ I'm in", "no_thanks": "No thanks", "done": "Done",
-    "else": "🔁 Something else", "finish": "✅ Finish",
+    "yes_in": "🚀 Let's go", "no_thanks": "No thanks", "done": "Done",
+    "else": "🔁 Another one", "finish": "✅ Finish",
     "delete_yes": "Delete everything", "delete_no": "Keep it",
     "interests": {
         "science": "🔬 Science", "tech": "💻 Tech", "history": "🏛 History", "art": "🎨 Art",
@@ -24,12 +24,21 @@ EN = {
         "learn": "🧠 Learn something", "explore": "🗺 Explore", "create": "🎨 Create",
         "relax": "🌙 Relax", "fun": "🎉 Have fun",
     },
-    "times": {"10": "10 min", "30": "30 min", "60+": "60+ min"},
     "replaced": {"yes": "Yes", "partly": "Partly", "no": "No"},
+    "again": {"yes": "Yes", "maybe": "Maybe", "no": "No"},
     "reasons": {"boring": "Boring", "hard": "Too hard", "time": "No time", "wrong": "AI got it wrong", "other": "Something else"},
     "challenge": "⚡ Challenge of the day",
+    "surprise": "🎲 Surprise me",
+    "my_interests": "🎯 My interests",
+    "hook": "Two facts, one lie. Which is the lie?\n\n{options}",
+    "hook_right": "Yep, number {lie} is the lie! {why}",
+    "hook_wrong": "Nope, the lie is number {lie}. {why}",
+    "hook_more": "🔥 One more",
+    "hook_play": "🎮 Pick a game",
+    "interests_saved": "Noted! I'll use that.",
+    "ask_again": "Last one: would you use CURIO again?",
     "invite_only": "CURIO is open by invitation for now. Ask the team for a link and open it to join.",
-    "ask_reason": "Thanks for being honest! What went wrong?",
+    "ask_reason": "Fair enough! What went wrong?",
     "slow_down": "Whoa, that's fast! 😅 Let's pause for {minutes} minutes.",
     "limit_all": "So many people are here today that I've run out of energy 🔋 Come back tomorrow!",
     "digest": "🌙 CURIO today\n\nPeople: {people} (new: {joined})\nSessions: {sessions}\nMessages: {messages}\nAverage rating: {rating} (ratings: {rated})\nAI failures: {failures}\nAI replies, admins included: {replies} of {limit}",
@@ -52,45 +61,38 @@ EN = {
         "gemini": "Google Gemini; on its free tier Google may use the messages to improve its products",
         "claude": "Anthropic's Claude",
     },
-    "consent": """Hi, I'm CURIO 👋
+    "consent": """Hey, I'm CURIO 👋 I cure boredom without the endless feed.
 
-When you're bored and about to open the feed, open me instead. I'll play, teach, or make something with you right here in the chat.
+The honest small print: I'm a student research project. I save your taps, message counts, ratings and language under an anonymous ID, but not your name or what you write. An AI service ({provider}) reads your messages, so keep private things out. Leave any time; /delete erases your data.
 
-I'm also a student research project, so before we start:
-• I save which buttons you press, how many messages you send, your ratings and your language, under an anonymous ID.
-• I don't save your name or what you write.
-• Your messages are sent to an AI service ({provider}) to generate replies, so please don't share private information.
-• You can stop any time, and /delete erases your data.
-
-Would you like to take part?""",
-    "declined": "No problem! Nothing was saved. If you change your mind, send /start.",
-    "pick_interests": "What are you into? Pick as many as you like, then tap Done.",
-    "ready": "All set! Tap “😴 I'm bored” whenever you're about to scroll, or just write me anything.",
-    "language_set": "Done, we'll speak English from now on.",
-    "pick_mood": "What are you in the mood for?",
-    "pick_time": "How much time do you have?",
-    "rate": "Nice one! How worthwhile was that? (1 = meh, 5 = loved it)",
-    "rate_idle": "Looks like you got busy, so I wrapped up our session. How worthwhile was it? (1 = meh, 5 = loved it)",
+Are you in?""",
+    "declined": "No problem, nothing was saved. Changed your mind? /start",
+    "pick_interests": "What are you into? Tap a few, then Done.",
+    "ready": "You're in! “😴 I'm bored” lives at the bottom now. First, a warm-up 👇",
+    "language_set": "Done, English it is.",
+    "pick_mood": "So, what'll it be?",
+    "rate": "How was it? 1 = meh, 5 = loved it",
+    "rate_idle": "You vanished, so I wrapped up. How was it? 1 = meh, 5 = loved it",
     "rated": "Your rating: {stars}",
-    "ask_replaced": "Thanks! Did CURIO replace scrolling this time?",
-    "thanks": "Got it, thank you! 💛 I'm here next time you're bored.",
-    "session_over": "This session has already ended. Tap “😴 I'm bored” to start a new one.",
-    "text_only": "I can only read text for now. Tell me in words?",
-    "too_long": "That's a bit long for me. Can you keep it under 1000 characters?",
-    "limit": "We've talked a lot today! 🙌 Let's take a break and continue tomorrow.",
+    "ask_replaced": "Did I beat the feed this time?",
+    "thanks": "Got it, thanks! 💛 Come back when you're bored.",
+    "session_over": "That one is over. Tap “😴 I'm bored” for a new one.",
+    "text_only": "I only read text for now. In words, please?",
+    "too_long": "Whoa, a novel. Can you fit it into 1000 characters?",
+    "limit": "We've talked a lot today 🙌 Let's continue tomorrow.",
     "unknown_command": "I don't know that command. Try /help.",
     "my_id": "Your Telegram ID: {id}",
     "delete_ask": "Delete all your data? This can't be undone.",
     "deleted": "Done, all your data is erased. Send /start if you want to come back.",
-    "offline": "My AI brain is overloaded right now, so here's one from my own stash:\n\n{question}\n\nWhat's your answer?",
+    "offline": "My AI is taking a nap, so here's one from my stash:\n\n{question}\n\nWell?",
     "offline_answer": "The answer: {answer}\n\n",
     "help": """CURIO is an AI companion for the moments when you'd normally open TikTok.
 
 HOW IT WORKS
 1. Tap “😴 I'm bored”
-2. Pick a mood and how much time you have
-3. I offer three ideas, you answer with a number, and we do it right here in the chat
-You can also skip the buttons and just write to me.
+2. Pick a mood
+3. Pick one of three ideas and we do it right here
+Answer with the buttons or just write to me.
 
 MOODS
 🧠 Learn something: mini-lessons and quizzes
@@ -130,8 +132,8 @@ I can get facts wrong. If something matters, double-check it.""",
 RU = {
     "bored": "😴 Мне скучно",
     "placeholder": "Напиши что угодно…",
-    "yes_in": "✅ Участвую", "no_thanks": "Нет, спасибо", "done": "Готово",
-    "else": "🔁 Другое", "finish": "✅ Закончить",
+    "yes_in": "🚀 Погнали", "no_thanks": "Нет, спасибо", "done": "Готово",
+    "else": "🔁 Давай другое", "finish": "✅ Закончить",
     "delete_yes": "Удалить всё", "delete_no": "Оставить",
     "interests": {
         "science": "🔬 Наука", "tech": "💻 Технологии", "history": "🏛 История", "art": "🎨 Искусство",
@@ -142,12 +144,21 @@ RU = {
         "learn": "🧠 Узнать новое", "explore": "🗺 Исследовать", "create": "🎨 Создать",
         "relax": "🌙 Отдохнуть", "fun": "🎉 Развлечься",
     },
-    "times": {"10": "10 мин", "30": "30 мин", "60+": "60+ мин"},
     "replaced": {"yes": "Да", "partly": "Частично", "no": "Нет"},
+    "again": {"yes": "Да", "maybe": "Может быть", "no": "Нет"},
     "reasons": {"boring": "Скучно", "hard": "Сложно", "time": "Нет времени", "wrong": "ИИ ошибся", "other": "Другое"},
     "challenge": "⚡ Челлендж дня",
+    "surprise": "🎲 Удиви меня",
+    "my_interests": "🎯 Мои интересы",
+    "hook": "Два факта и одна ложь. Где ложь?\n\n{options}",
+    "hook_right": "Точно, ложь под номером {lie}! {why}",
+    "hook_wrong": "Мимо, ложь под номером {lie}. {why}",
+    "hook_more": "🔥 Ещё одну",
+    "hook_play": "🎮 Выбрать занятие",
+    "interests_saved": "Запомнил, буду этим пользоваться!",
+    "ask_again": "Последнее: зайдёшь в CURIO ещё раз?",
     "invite_only": "Пока в CURIO можно попасть только по приглашению. Попроси ссылку у команды и открой её.",
-    "ask_reason": "Спасибо за честность! Что было не так?",
+    "ask_reason": "Честно, уважаю! Что было не так?",
     "slow_down": "Ого, как быстро! 😅 Давай сделаем паузу на {minutes} минут.",
     "limit_all": "Сегодня столько гостей, что у меня кончились силы 🔋 Приходи завтра!",
     "digest": "🌙 CURIO за сегодня\n\nЛюдей: {people} (новых: {joined})\nСессий: {sessions}\nСообщений: {messages}\nСредняя оценка: {rating} (оценок: {rated})\nСбоев ИИ: {failures}\nОтветов ИИ, включая админов: {replies} из {limit}",
@@ -170,45 +181,38 @@ RU = {
         "gemini": "Google Gemini; на бесплатном тарифе Google может использовать сообщения для улучшения своих продуктов",
         "claude": "Claude от Anthropic",
     },
-    "consent": """Привет, я CURIO 👋
+    "consent": """Привет, я CURIO 👋 Лечу от скуки без бесконечной ленты.
 
-Когда станет скучно и рука потянется к ленте, открой лучше меня. Поиграем, узнаем что-то новое или придумаем что-нибудь прямо здесь, в чате.
+Мелкий шрифт, зато честный: я студенческое исследование. Сохраняю нажатия, число сообщений, оценки и язык под анонимным номером, а имя и тексты нет. Сообщения читает сервис ИИ ({provider}), поэтому личное не пиши. Уйти можно когда угодно, /delete удалит твои данные.
 
-Ещё я студенческий исследовательский проект, поэтому сначала о важном:
-• Я сохраняю, какие кнопки ты нажимаешь, сколько сообщений отправляешь, твои оценки и язык. Всё это под анонимным номером.
-• Я не сохраняю твоё имя и тексты сообщений.
-• Чтобы ответить, я отправляю твои сообщения в сервис ИИ ({provider}), поэтому не пиши ничего личного.
-• Остановиться можно в любой момент, а команда /delete удалит твои данные.
-
-Хочешь участвовать?""",
-    "declined": "Без проблем! Я ничего не сохранил. Если передумаешь, отправь /start.",
-    "pick_interests": "Что тебе интересно? Выбери сколько хочешь и нажми «Готово».",
-    "ready": "Всё готово! Нажми «😴 Мне скучно», когда потянет листать ленту, или просто напиши мне что угодно.",
-    "language_set": "Готово, теперь говорим по-русски.",
-    "pick_mood": "Чего сейчас хочется?",
-    "pick_time": "Сколько у тебя времени?",
-    "rate": "Отлично! Насколько это было полезно? (1 — так себе, 5 — супер)",
-    "rate_idle": "Похоже, у тебя появились дела, и я завершил сессию. Насколько это было полезно? (1 — так себе, 5 — супер)",
+Играем?""",
+    "declined": "Без проблем, я ничего не сохранил. Передумаешь: /start",
+    "pick_interests": "Что тебе заходит? Отметь пару штук и жми «Готово».",
+    "ready": "Ты в деле! Кнопка «😴 Мне скучно» теперь внизу. А пока разминка 👇",
+    "language_set": "Готово, говорим по-русски.",
+    "pick_mood": "Ну что, чем займёмся?",
+    "rate": "Как тебе? 1 — так себе, 5 — супер",
+    "rate_idle": "Тишина в чате, так что я закруглился. Как тебе? 1 — так себе, 5 — супер",
     "rated": "Твоя оценка: {stars}",
-    "ask_replaced": "Спасибо! CURIO в этот раз заменил тебе ленту?",
-    "thanks": "Принято, спасибо! 💛 Заходи, когда снова станет скучно.",
-    "session_over": "Эта сессия уже закончилась. Нажми «😴 Мне скучно», чтобы начать новую.",
-    "text_only": "Пока я понимаю только текст. Напишешь словами?",
-    "too_long": "Для меня это длинновато. Уложишься в 1000 символов?",
-    "limit": "Мы сегодня много общались! 🙌 Давай сделаем перерыв и продолжим завтра.",
+    "ask_replaced": "Ну что, я победил ленту в этот раз?",
+    "thanks": "Принято, спасибо! 💛 Заскучаешь — заходи.",
+    "session_over": "Эта игра уже закончилась. Жми «😴 Мне скучно», начнём новую.",
+    "text_only": "Пока я понимаю только текст. Скажешь словами?",
+    "too_long": "Ого, целый роман. Уложишься в 1000 символов?",
+    "limit": "Мы сегодня много болтали 🙌 Продолжим завтра.",
     "unknown_command": "Такой команды я не знаю. Попробуй /help.",
     "my_id": "Твой Telegram ID: {id}",
     "delete_ask": "Удалить все твои данные? Вернуть их будет нельзя.",
     "deleted": "Готово, все твои данные удалены. Захочешь вернуться — отправь /start.",
-    "offline": "Мой ИИ сейчас перегружен, поэтому вот кое-что из моих запасов:\n\n{question}\n\nЧто скажешь?",
+    "offline": "Мой ИИ прилёг поспать, держи из моих запасов:\n\n{question}\n\nТвоя версия?",
     "offline_answer": "Ответ: {answer}\n\n",
     "help": """CURIO — ИИ-собеседник для тех моментов, когда обычно открываешь TikTok.
 
 КАК ЭТО РАБОТАЕТ
 1. Нажми «😴 Мне скучно»
-2. Выбери настроение и сколько у тебя времени
-3. Я предложу три идеи, ты ответишь цифрой, и мы займёмся этим прямо в чате
-Можно и без кнопок: просто напиши мне.
+2. Выбери настроение
+3. Выбери одну из трёх идей, и займёмся ей прямо здесь
+Отвечай кнопками или просто пиши мне.
 
 НАСТРОЕНИЯ
 🧠 Узнать новое: мини-уроки и викторины
@@ -248,8 +252,8 @@ RU = {
 KK = {
     "bored": "😴 Ішім пысты",
     "placeholder": "Кез келген нәрсе жаз…",
-    "yes_in": "✅ Қатысамын", "no_thanks": "Жоқ, рақмет", "done": "Дайын",
-    "else": "🔁 Басқа нәрсе", "finish": "✅ Аяқтау",
+    "yes_in": "🚀 Кеттік", "no_thanks": "Жоқ, рақмет", "done": "Дайын",
+    "else": "🔁 Басқасын берші", "finish": "✅ Аяқтау",
     "delete_yes": "Бәрін жою", "delete_no": "Қалдыру",
     "interests": {
         "science": "🔬 Ғылым", "tech": "💻 Технология", "history": "🏛 Тарих", "art": "🎨 Өнер",
@@ -260,12 +264,21 @@ KK = {
         "learn": "🧠 Жаңа нәрсе білу", "explore": "🗺 Зерттеу", "create": "🎨 Ойлап табу",
         "relax": "🌙 Демалу", "fun": "🎉 Көңіл көтеру",
     },
-    "times": {"10": "10 мин", "30": "30 мин", "60+": "60+ мин"},
     "replaced": {"yes": "Иә", "partly": "Ішінара", "no": "Жоқ"},
+    "again": {"yes": "Иә", "maybe": "Мүмкін", "no": "Жоқ"},
     "reasons": {"boring": "Қызықсыз", "hard": "Қиын", "time": "Уақыт жоқ", "wrong": "ЖИ қателесті", "other": "Басқа себеп"},
     "challenge": "⚡ Күн челленджі",
+    "surprise": "🎲 Таңғалдыр",
+    "my_interests": "🎯 Қызығушылықтарым",
+    "hook": "Екі шындық, бір өтірік. Өтірігі қайсы?\n\n{options}",
+    "hook_right": "Дәл таптың, өтірігі — {lie}! {why}",
+    "hook_wrong": "Жоқ, өтірігі — {lie}. {why}",
+    "hook_more": "🔥 Тағы біреу",
+    "hook_play": "🎮 Ойын таңдау",
+    "interests_saved": "Есте сақтадым, ескеремін!",
+    "ask_again": "Соңғысы: CURIO-ға тағы кіресің бе?",
     "invite_only": "Әзірге CURIO-ға тек шақыру арқылы қосылуға болады. Командадан сілтеме сұрап, соны аш.",
-    "ask_reason": "Шыныңды айтқаның үшін рақмет! Не ұнамады?",
+    "ask_reason": "Шыныңды айтқаның жақсы! Не ұнамады?",
     "slow_down": "Ой, тым жылдам! 😅 {minutes} минут үзіліс жасайық.",
     "limit_all": "Бүгін қонақ көп болып, күшім таусылды 🔋 Ертең кел!",
     "digest": "🌙 CURIO бүгін\n\nАдам: {people} (жаңа: {joined})\nСессия: {sessions}\nХабарлама: {messages}\nОрташа баға: {rating} (баға саны: {rated})\nЖИ қателері: {failures}\nЖИ жауаптары, админдермен бірге: {replies} / {limit}",
@@ -288,45 +301,38 @@ KK = {
         "gemini": "Google Gemini; тегін тарифте Google хабарламаларды өз өнімдерін жақсарту үшін пайдалануы мүмкін",
         "claude": "Anthropic компаниясының Claude моделі",
     },
-    "consent": """Сәлем, мен CURIO 👋
+    "consent": """Сәлем, мен CURIO 👋 Ішің пысса, шексіз лентасыз-ақ көңіліңді көтеремін.
 
-Ішің пысып, лентаны ашқың келсе, оның орнына мені аш. Осы чаттың ішінде бірге ойнаймыз, жаңа нәрсе білеміз немесе бірдеңе ойлап табамыз.
+Ұсақ шрифт, бірақ шынымды айтамын: мен студенттік зерттеумін. Басқан батырмаларыңды, хабарлама санын, бағаларың мен тіліңді анонимді нөмірмен сақтаймын, ал атың мен жазғаныңды сақтамаймын. Хабарламаларыңды ЖИ сервисі ({provider}) оқиды, сондықтан жеке нәрсе жазба. Кез келген уақытта кете аласың, /delete деректеріңді жояды.
 
-Мен сондай-ақ студенттік зерттеу жобасымын, сондықтан алдымен маңыздысы:
-• Қай батырмаларды басқаныңды, қанша хабарлама жібергеніңді, бағаларың мен тіліңді анонимді нөмірмен сақтаймын.
-• Атың мен хабарламаларыңның мәтінін сақтамаймын.
-• Жауап беру үшін хабарламаларыңды ЖИ сервисіне ({provider}) жіберемін, сондықтан жеке ақпарат жазба.
-• Кез келген уақытта тоқтай аласың, ал /delete командасы деректеріңді жояды.
-
-Қатысқың келе ме?""",
-    "declined": "Жарайды! Ештеңе сақталған жоқ. Ойың өзгерсе, /start жібер.",
-    "pick_interests": "Саған не қызық? Қалағаныңша таңда да, «Дайын» батырмасын бас.",
-    "ready": "Бәрі дайын! Лентаны ашқың келгенде «😴 Ішім пысты» батырмасын бас немесе маған кез келген нәрсе жаз.",
-    "language_set": "Дайын, енді қазақша сөйлесеміз.",
-    "pick_mood": "Қазір не істегің келеді?",
-    "pick_time": "Қанша уақытың бар?",
-    "rate": "Керемет! Бұл қаншалықты пайдалы болды? (1 — онша емес, 5 — тамаша)",
-    "rate_idle": "Шаруаң шығып кеткен сияқты, сондықтан сессияны аяқтадым. Бұл қаншалықты пайдалы болды? (1 — онша емес, 5 — тамаша)",
+Ойнаймыз ба?""",
+    "declined": "Жарайды, ештеңе сақталған жоқ. Ойың өзгерсе: /start",
+    "pick_interests": "Саған не ұнайды? Бірнешеуін белгіле де, «Дайын» бас.",
+    "ready": "Сен біздің адамсың! «😴 Ішім пысты» батырмасы енді төменде. Әзірге бой жазу 👇",
+    "language_set": "Дайын, қазақша сөйлесеміз.",
+    "pick_mood": "Ал, немен айналысамыз?",
+    "rate": "Қалай болды? 1 — онша емес, 5 — тамаша",
+    "rate_idle": "Жоғалып кеттің ғой, сондықтан аяқтадым. Қалай болды? 1 — онша емес, 5 — тамаша",
     "rated": "Сенің бағаң: {stars}",
-    "ask_replaced": "Рақмет! CURIO бұл жолы лентаның орнын баса алды ма?",
-    "thanks": "Түсіндім, рақмет! 💛 Ішің пысқанда тағы кел.",
-    "session_over": "Бұл сессия аяқталып қойған. Жаңасын бастау үшін «😴 Ішім пысты» батырмасын бас.",
+    "ask_replaced": "Бұл жолы лентаны жеңдім бе?",
+    "thanks": "Түсіндім, рақмет! 💛 Ішің пысса, кел.",
+    "session_over": "Бұл ойын бітіп қойған. «😴 Ішім пысты» бас, жаңасын бастаймыз.",
     "text_only": "Әзірге тек мәтінді түсінемін. Сөзбен жазасың ба?",
-    "too_long": "Бұл маған ұзақтау. 1000 таңбаға сыйғыза аласың ба?",
-    "limit": "Бүгін көп сөйлестік! 🙌 Үзіліс жасап, ертең жалғастырайық.",
+    "too_long": "Мынауың тұтас роман ғой. 1000 таңбаға сыйғызасың ба?",
+    "limit": "Бүгін көп сөйлестік 🙌 Ертең жалғастырамыз.",
     "unknown_command": "Мұндай команданы білмеймін. /help жіберіп көр.",
     "my_id": "Сенің Telegram ID-ің: {id}",
     "delete_ask": "Барлық деректеріңді жою керек пе? Оларды қайтару мүмкін болмайды.",
     "deleted": "Дайын, барлық деректерің жойылды. Қайтып келгің келсе, /start жібер.",
-    "offline": "Менің ЖИ-ім қазір шамадан тыс жүктелген, сондықтан өз қорымнан бірдеңе ұсынайын:\n\n{question}\n\nСенің жауабың қандай?",
+    "offline": "ЖИ-ім ұйықтап қалды, өз қорымнан ұстай бер:\n\n{question}\n\nҚалай ойлайсың?",
     "offline_answer": "Жауабы: {answer}\n\n",
     "help": """CURIO — әдетте TikTok ашатын сәттерге арналған ЖИ-серік.
 
 ҚАЛАЙ ЖҰМЫС ІСТЕЙДІ
 1. «😴 Ішім пысты» батырмасын бас
-2. Көңіл күйің мен уақытыңды таңда
-3. Мен үш идея ұсынамын, сен санмен жауап бересің, сосын бәрін осы чатта істейміз
-Батырмасыз да болады: маған жаза сал.
+2. Көңіл күйіңді таңда
+3. Үш идеяның бірін таңда, бәрін осы жерде істейміз
+Батырмамен жауап бер немесе маған жаза сал.
 
 КӨҢІЛ КҮЙ
 🧠 Жаңа нәрсе білу: шағын сабақтар мен викториналар
