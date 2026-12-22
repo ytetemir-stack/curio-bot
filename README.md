@@ -1,4 +1,4 @@
-<img src="avatar.jpg" width="120" alt="CURIO avatar">
+![CURIO: play, learn or make something in Telegram instead of scrolling](docs/media/cover.jpg)
 
 # CURIO
 
@@ -7,6 +7,18 @@ A Telegram bot for students who are bored and about to scroll. The AI runs the a
 It speaks Kazakh, Russian and English. People choose on `/start` and can switch with `/language`.
 
 Try it: [join the pilot](https://t.me/curio_innotech_bot?start=866eb3e1f790). New people can get in only through this link.
+
+## Demo
+
+[![CURIO demo: from "I'm bored" to a riddle, a rating and a streak](docs/media/curio-demo.gif)](docs/media/curio-demo.mp4)
+
+[Watch it in full quality with sound](docs/media/curio-demo.mp4) (37 seconds).
+
+| Consent first | Play in the chat | Streaks and badges | In Kazakh |
+|---|---|---|---|
+| ![Consent screen](docs/media/consent.jpg) | ![A riddle in the chat](docs/media/play.jpg) | ![Progress and badges](docs/media/progress.jpg) | ![Mood menu in Kazakh](docs/media/kazakh.jpg) |
+
+These are drawn mock-ups, not screen recordings: the menus and messages use the bot's own texts, while the AI replies and progress numbers are examples.
 
 ## Team
 
