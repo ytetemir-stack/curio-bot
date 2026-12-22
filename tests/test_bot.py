@@ -13,15 +13,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
-from aiogram.types import Chat, Message, Update, User
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import Chat, Message, PhotoSize, Update, User
 
 import ai as ai_module
-from ai import AI, AIError, trim
+from ai import AI, AIError, trim, unpack
 from config import Config
 from db import DB, now
 from locales import TEXTS
 from protection import FloodGuard, hide_personal
-from handlers import STASH, Service, router
+from handlers import HOOKS, MEME_VARIANTS, MEMES, STASH, Service, router
 
 ADMIN, USER = 1, 42
 
@@ -29,13 +30,18 @@ ADMIN, USER = 1, 42
 class FakeTelegram(BaseSession):
     def __init__(self):
         super().__init__()
-        self.calls, self.next_id = [], 1000
+        self.calls, self.next_id, self.broken_photos = [], 1000, False
 
     async def make_request(self, bot, method, timeout=None):
         self.calls.append(method)
-        if type(method).__name__ in ("SendMessage", "SendDocument"):
+        name = type(method).__name__
+        if name == "SendPhoto" and self.broken_photos:
+            raise TelegramBadRequest(method, "bad photo")
+        if name in ("SendMessage", "SendDocument", "SendPhoto"):
             self.next_id += 1
-            return Message(message_id=self.next_id, date=datetime.now(), chat=Chat(id=method.chat_id, type="private"))
+            photo = [PhotoSize(file_id="cached", file_unique_id="u", width=1, height=1)] if name == "SendPhoto" else None
+            return Message(message_id=self.next_id, date=datetime.now(), chat=Chat(id=method.chat_id, type="private"),
+                           photo=photo)
         if type(method).__name__ == "GetMe":
             return User(id=1, is_bot=True, first_name="CURIO", username="test_bot")
         return True
@@ -49,13 +55,13 @@ class FakeTelegram(BaseSession):
 
 class FakeAI:
     def __init__(self):
-        self.fail, self.seen = False, []
+        self.fail, self.seen, self.text = False, [], "Pick one! [[Riddle | Quiz | Story]]"
 
     async def reply(self, system, history):
         self.seen.append((system, [dict(m) for m in history]))
         if self.fail:
             raise AIError("down")
-        return "A) x B) y C) z", 1500
+        return self.text, 1500
 
 
 class BotTest(unittest.IsolatedAsyncioTestCase):
@@ -92,7 +98,17 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.dp.feed_update(self.bot, Update.model_validate(update))
 
     def sent(self):
-        return [m.text for m in self.tg.calls if type(m).__name__ == "SendMessage"]
+        """Everything the person was sent, including captions under pictures."""
+        return [m.text if type(m).__name__ == "SendMessage" else m.caption
+                for m in self.tg.calls if type(m).__name__ in ("SendMessage", "SendPhoto")]
+
+    def photos(self):
+        return [m for m in self.tg.calls if type(m).__name__ == "SendPhoto"]
+
+    def buttons(self):
+        """Labels and data of the inline buttons under the last message."""
+        last = [m for m in self.tg.calls if type(m).__name__ in ("SendMessage", "SendPhoto")][-1]
+        return {b.text: b.callback_data for row in last.reply_markup.inline_keyboard for b in row}
 
     async def join(self, user=USER, lang="en"):
         await self.say("/start", user)
@@ -105,13 +121,12 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.say("hello")
         self.assertEqual(self.ai.seen, [])
         self.assertIsNone(self.db.user(self.uid))
-        self.assertIn("take part", self.sent()[-1])
+        self.assertIn("Are you in?", self.sent()[-1])
 
     async def test_full_session(self):
         await self.join()
         await self.say("😴 I'm bored")
         await self.tap("mood:learn")
-        await self.tap("time:learn:10")
         self.assertIn("science", self.ai.seen[0][0])
         for text in ("A", "42", "why?"):
             await self.say(text)
@@ -120,11 +135,12 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.tap("fin:1")
         await self.tap("rate:1:5")
         await self.tap("rate:1:1")
-        await self.tap("repl:1:yes")
+        await self.tap("again:1:yes")
+        await self.tap("again:1:no")
         row = self.db.session(1, self.uid)
-        self.assertEqual((row["messages"], row["rerolls"], row["rating"], row["replaced_scrolling"], row["end_reason"]),
+        self.assertEqual((row["messages"], row["rerolls"], row["rating"], row["would_return"], row["end_reason"]),
                          (3, 1, 5, "yes", "finish"))
-        self.assertEqual(sum("How worthwhile" in x for x in self.sent()), 1)
+        self.assertEqual(sum("How was it?" in x for x in self.sent()), 1)
         roles = [m["role"] for m in self.ai.seen[-1][1]]
         self.assertEqual(roles, ["user", "assistant"] * 4 + ["user"])
         dump = "\n".join(self.db.con.iterdump())
@@ -135,17 +151,17 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         for user, lang in ((101, "ru"), (102, "kk")):
             texts = TEXTS[lang]
             await self.join(user, lang)
-            self.assertEqual(self.sent()[-1], texts["ready"])
+            self.assertIn(texts["ready"], self.sent())
             await self.say(texts["bored"], user)
             self.assertEqual(self.sent()[-1], texts["pick_mood"])
-            await self.tap("time:fun:10", user)
+            await self.tap("mood:fun", user)
             self.assertIn({"ru": "Russian", "kk": "Kazakh"}[lang], self.ai.seen[-1][0])
             sid = self.service.live[self.db.uid(user)].id
             await self.tap(f"fin:{sid}", user)
             self.assertEqual(self.sent()[-1], texts["rate"])
             await self.tap(f"rate:{sid}:5", user)
-            self.assertEqual(self.sent()[-1], texts["ask_replaced"])
-            await self.tap(f"repl:{sid}:yes", user)
+            self.assertEqual(self.sent()[-1], texts["ask_again"])
+            await self.tap(f"again:{sid}:yes", user)
             self.assertTrue(self.sent()[-1].startswith(texts["thanks"]))
 
     async def test_language_is_not_saved_before_consent(self):
@@ -170,8 +186,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
     async def test_buttons_work_on_old_messages(self):
         self.date = 0
         await self.join()
-        await self.tap("mood:fun")
-        await self.tap("time:fun:30")
+        await self.tap("time:fun:30")  # sent by a version that asked about time
         await self.tap("fin:1")
         await self.tap("rate:1:4")
         await self.tap("repl:1:no")
@@ -201,7 +216,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.service.close_idle()
         await self.service.close_idle()
         self.assertEqual(self.db.session(1, self.uid)["end_reason"], "idle")
-        self.assertEqual(sum("got busy" in x for x in self.sent()), 1)
+        self.assertEqual(sum("You vanished" in x for x in self.sent()), 1)
 
     async def test_delete_erases_everything(self):
         await self.join()
@@ -256,16 +271,90 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.db.user(self.uid))
         await self.say("/start abc")
         buttons = self.tg.calls[-1].reply_markup.inline_keyboard[0]
-        await self.tap(buttons[2].callback_data)
+        self.assertEqual(buttons[0].callback_data, "consent:yes:en:abc")
+        await self.tap(self.tg.calls[-1].reply_markup.inline_keyboard[1][0].callback_data)
         await self.tap(self.tg.calls[-1].reply_markup.inline_keyboard[0][0].callback_data)
         self.assertTrue(self.db.has_consent(self.uid))
         self.service.config = replace(self.service.config, invite_code="changed")
         await self.say("hello")
         self.assertEqual(len(self.ai.seen), 1)
         await self.say("/start", user=ADMIN)
-        self.assertIn("Choose your language", self.sent()[-1])
+        self.assertIn("Are you in?", self.sent()[-1])
         await self.say("/invite", user=ADMIN)
         self.assertIn("?start=changed", self.sent()[-1])
+
+    async def test_first_minute(self):
+        """Consent, one warm-up question, a mood and a game: every step is a single tap."""
+        await self.say("/start")
+        self.assertEqual(len(self.photos()), 1)
+        await self.tap("consent:yes:en")
+        self.assertIn("one lie", self.sent()[-1])
+        self.assertEqual(self.ai.seen, [])  # the warm-up needs no AI, so it is instant
+        number = int(self.buttons()["1"].split(":")[1])
+        await self.tap(f"hook:{number}:1:{HOOKS[number]['lie']}")
+        self.assertIn("Yep", self.sent()[-1])
+        self.assertEqual(len(self.photos()), 2)
+        await self.tap(self.buttons()["🔥 One more"])
+        turn = self.buttons()["1"].split(":")[1:3]
+        self.assertEqual(turn, [str((number + 1) % len(HOOKS)), "2"])
+        await self.tap(f"hook:{number}:3:0")
+        self.assertIn("Nope", self.sent()[-1])
+        self.assertEqual(self.buttons(), {"🎮 Pick a game": "moods"})
+        await self.tap("moods")
+        await self.tap("mood:any")
+        self.assertIn(self.db.session(1, self.uid)["mood"], TEXTS["en"]["moods"])
+        self.assertEqual(self.sent()[-1], "Pick one!")
+        self.assertEqual(list(self.buttons())[:3], ["Riddle", "Quiz", "Story"])
+
+    async def test_answer_buttons(self):
+        await self.join()
+        await self.tap("mood:fun")
+        first = self.buttons()["Quiz"]
+        await self.tap(first)
+        self.assertEqual(self.ai.seen[-1][1][-1], {"role": "user", "content": "Quiz"})
+        edits = [c for c in self.tg.calls if type(c).__name__ == "EditMessageText"]
+        self.assertEqual(edits[-1].text, "Pick one!\n\n👉 Quiz")
+        await self.tap(first)  # an old button does nothing
+        self.assertEqual(len(self.ai.seen), 2)
+        self.assertEqual(self.db.session(1, self.uid)["messages"], 1)
+        await self.tap("fin:1")
+        self.assertEqual(self.db.stats()["tried"], 1)
+        await self.tap(first)
+        self.assertEqual(self.sent()[-1], TEXTS["en"]["session_over"])
+        self.assertNotIn("Quiz", "\n".join(self.db.con.iterdump()))
+
+    async def test_memes_are_spaced_out_cached_and_optional(self):
+        await self.join()
+        before = len(self.photos())
+        self.ai.text = "Right! ((wow))"
+        for _ in range(5):
+            await self.say("hi")
+        self.assertEqual(self.sent()[-1], "Right!")
+        photos = self.photos()[before:]
+        self.assertEqual(len(photos), 2)
+        self.assertEqual(photos[1].photo, "cached")
+        self.tg.broken_photos = True
+        for _ in range(3):
+            await self.say("hi")
+        self.assertEqual(self.sent()[-1], "Right!")  # the text still arrives
+        self.tg.broken_photos = False
+        self.service.config = replace(self.service.config, memes=False)
+        before = len(self.photos())
+        for _ in range(5):
+            await self.say("hi")
+        self.assertEqual(len(self.photos()), before)
+
+    async def test_would_return_is_asked_once(self):
+        await self.join()
+        for sid, question in ((1, "ask_again"), (2, "ask_replaced")):
+            await self.say("hi")
+            await self.tap(f"fin:{sid}")
+            await self.tap(f"rate:{sid}:5")
+            self.assertEqual(self.sent()[-1], TEXTS["en"][question])
+            await self.tap(f"{'again' if sid == 1 else 'repl'}:{sid}:yes")
+        await self.say("/stats", user=ADMIN)
+        self.assertIn("Would use CURIO again: 1/1", self.sent()[-1])
+        self.assertIn("Tried an activity: 1 people", self.sent()[-1])
 
     async def test_low_rating_asks_why(self):
         await self.join()
@@ -275,7 +364,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent()[-1], TEXTS["en"]["ask_reason"])
         await self.tap("why:1:boring")
         await self.tap("why:1:hard")
-        self.assertEqual(self.sent()[-1], TEXTS["en"]["ask_replaced"])
+        self.assertEqual(self.sent()[-1], TEXTS["en"]["ask_again"])
         self.assertEqual(self.db.session(1, self.uid)["low_reason"], "boring")
         await self.say("/stats", user=ADMIN)
         self.assertIn("Boring 1", self.sent()[-1])
@@ -287,7 +376,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.tap("challenge")
         self.assertIn("The challenge:", self.ai.seen[0][1][0]["content"])
         self.assertEqual(self.db.session(1, self.uid)["mood"], "challenge")
-        for data in ("fin:1", "rate:1:5", "repl:1:yes"):
+        for data in ("fin:1", "rate:1:5", "again:1:yes"):
             await self.tap(data)
         self.assertIn("Days in a row: 2", self.sent()[-1])
         self.assertNotIn("badge", self.sent()[-1])  # nothing was written in that session
@@ -299,7 +388,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         await self.join()
         for sid in (1, 2):
             await self.say("hi")
-            for data in (f"fin:{sid}", f"rate:{sid}:5", f"repl:{sid}:yes"):
+            for data in (f"fin:{sid}", f"rate:{sid}:5", f"{'again' if sid == 1 else 'repl'}:{sid}:yes"):
                 await self.tap(data)
         self.assertEqual(sum("New badge" in x for x in self.sent()), 1)
         self.assertEqual(sum("nudge" in x for x in self.sent()), 1)
@@ -366,7 +455,7 @@ class BotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.ai.seen), 5)
         self.assertEqual(sum("that's fast" in x for x in self.sent()), 1)
         await self.say("/start", user=77)
-        self.assertIn("Choose your language", self.sent()[-1])
+        self.assertIn("Are you in?", self.sent()[-1])
         guard.muted[USER] = 0
         await self.say("hi")
         self.assertEqual(len(self.ai.seen), 6)
@@ -444,6 +533,11 @@ class LocaleTest(unittest.TestCase):
         for lang, texts in TEXTS.items():
             self.assertEqual(shape(texts), shape(TEXTS["en"]), lang)
             self.assertTrue(STASH[lang])
+            for hook in HOOKS:
+                self.assertEqual(len(hook[lang]["options"]), 3)
+                self.assertIn(hook["lie"], (1, 2, 3))
+            for name in {name for names in MEME_VARIANTS.values() for name in names}:
+                self.assertTrue((MEMES / f"{name}_{lang}.jpg").is_file(), name)
 
     def test_old_database_gets_a_language_column(self):
         with TemporaryDirectory() as folder:
@@ -461,6 +555,11 @@ class LocaleTest(unittest.TestCase):
 
 
 class AITest(unittest.IsolatedAsyncioTestCase):
+    def test_unpack(self):
+        self.assertEqual(unpack("**Hi**\n[[a | b|]]\n((win))"), ("Hi", ["a", "b"], "win"))
+        self.assertEqual(unpack("Hi (really)"), ("Hi (really)", [], None))
+        self.assertEqual(unpack("Hi\n[[a | b"), ("Hi", ["a", "b"], None))
+
     def test_trim_keeps_roles_alternating(self):
         history = [{"role": "user" if i % 2 == 0 else "assistant", "content": str(i)} for i in range(61)]
         roles = [m["role"] for m in trim(history)]

@@ -28,6 +28,7 @@ class Config:
     digest_hour: int = 21
     streaks: bool = True
     remind_hour: int = 19
+    memes: bool = True
 
 
 def _split(value: str) -> list[str]:
@@ -71,5 +72,6 @@ def load() -> Config:
         invite_code=invite_code,
         digest_hour=int(env("DIGEST_HOUR", "21")),
         remind_hour=int(env("REMIND_HOUR", "19")),
+        memes=env("MEMES", "on").lower() != "off",
         streaks=env("STREAKS", "on").lower() != "off",
     )

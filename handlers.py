@@ -14,12 +14,12 @@ from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import BufferedInputFile, CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, FSInputFile, Message
 from aiogram.utils.chat_action import ChatActionSender
 
 import locales
 import texts as t
-from ai import AI, LANGUAGE, AIError, system_prompt
+from ai import AI, LANGUAGE, AIError, system_prompt, unpack
 from config import Config
 from db import DB, now
 from protection import hide_personal
@@ -29,7 +29,9 @@ log = logging.getLogger("curio")
 router = Router()
 router.message.filter(F.chat.type == ChatType.PRIVATE)
 
-SUSTAINABLE_SHARE = 0.3
+SUSTAINABLE_SHARE = 0.5  # half and half gives the fairest comparison of ratings
+HOOK_ROUNDS = 3  # warm-up questions before the bot moves on to activities
+MEME_GAP = 3  # AI messages between two memes
 MAX_INPUT = 1000
 MAX_UNANSWERED = 3  # reminders in a row without a visit before the bot gives up
 BADGES = {
@@ -41,6 +43,11 @@ BADGES = {
     "moods5": lambda p: p["moods"] >= 5,
 }
 CHALLENGES = json.loads(Path(__file__).with_name("challenges.json").read_text(encoding="utf-8"))
+HOOKS = json.loads(Path(__file__).with_name("hooks.json").read_text(encoding="utf-8"))
+MEMES = Path(__file__).with_name("memes")
+MEME_VARIANTS = {"win": ("win1", "win2"), "fail": ("fail1", "fail2"), "wow": ("wow",),
+                 "hi": ("hi",), "bored": ("bored",), "bye": ("bye",)}
+CAPTION_LIMIT = 1024
 STASH = json.loads(Path(__file__).with_name("fallback.json").read_text(encoding="utf-8"))
 
 
@@ -50,11 +57,15 @@ class Session:
     uid: str
     chat_id: int
     lang: str
-    context: dict  # interests, mood, minutes, sustainable
+    context: dict  # interests, mood, sustainable
     history: list[dict] = field(default_factory=list)
     messages: int = 0
     last_seen: float = field(default_factory=time.monotonic)
     keyboard_message: int | None = None
+    text: str = ""  # the last message, and whether it is a picture with a caption
+    is_photo: bool = False
+    options: list[str] = field(default_factory=list)
+    since_meme: int = MEME_GAP
     offline_answer: str | None = None
     language_changed: bool = False
     stash: list[dict] = field(default_factory=list)
@@ -72,6 +83,7 @@ class Service:
         self.live: dict[str, Session] = {}
         # One lock per person keeps fast double taps and messages in order.
         self.locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.file_ids: dict[str, str] = {}  # memes Telegram already has
 
     def lang(self, event: Message | CallbackQuery) -> str:
         user = self.db.user(self.db.uid(event.from_user.id))
@@ -127,6 +139,34 @@ class Service:
         today["rating"] = "–" if today["rating"] is None else f"{today['rating']:.1f}"
         await self.tell_admins("digest", limit=self.config.total_limit, **today)
 
+    async def send(self, chat_id: int, text: str, keyboard=None, meme: str | None = None, lang: str = "") -> Message:
+        """Send a message, as a caption under a meme when one is given. The text arrives even if the picture fails."""
+        if meme in MEME_VARIANTS and self.config.memes and len(text) <= CAPTION_LIMIT:
+            name = f"{random.choice(MEME_VARIANTS[meme])}_{lang}"
+            photo = self.file_ids.get(name) or FSInputFile(MEMES / f"{name}.jpg")
+            try:
+                sent = await self.bot.send_photo(chat_id, photo, caption=text, reply_markup=keyboard)
+                if sent.photo:
+                    self.file_ids[name] = sent.photo[-1].file_id
+                return sent
+            except TelegramForbiddenError:
+                raise
+            except (TelegramAPIError, OSError) as error:
+                self.file_ids.pop(name, None)
+                log.warning("meme %s not delivered: %s", name, error)
+        return await self.bot.send_message(chat_id, text, reply_markup=keyboard)
+
+    async def show_choice(self, chat_id: int, message_id: int, text: str, choice: str, is_photo: bool) -> None:
+        """Replace the buttons with the answer, so the chat still reads as a conversation."""
+        text = f"{text}\n\n👉 {choice}"
+        try:
+            if is_photo:
+                await self.bot.edit_message_caption(chat_id=chat_id, message_id=message_id, caption=text)
+            else:
+                await self.bot.edit_message_text(text, chat_id=chat_id, message_id=message_id)
+        except TelegramAPIError:
+            await self.drop_keyboard(chat_id, message_id)
+
     async def drop_keyboard(self, chat_id: int, message_id: int | None) -> None:
         if message_id is None:
             return
@@ -135,14 +175,12 @@ class Service:
         except TelegramAPIError:
             pass  # already removed, or the message is gone
 
-    async def start(self, uid: str, chat_id: int, opening: str, mood: str | None = None,
-                    minutes: str | None = None) -> Session:
+    async def start(self, uid: str, chat_id: int, opening: str, mood: str | None = None) -> Session:
         await self.end(uid, "new_session")
         sustainable = random.random() < SUSTAINABLE_SHARE
-        sid = self.db.start_session(uid, mood, minutes, sustainable)
+        sid = self.db.start_session(uid, mood, None, sustainable)
         context = {
-            "interests": self.db.interests(uid), "mood": t.MOODS.get(mood),
-            "minutes": minutes, "sustainable": sustainable,
+            "interests": self.db.interests(uid), "mood": t.MOODS.get(mood), "sustainable": sustainable,
         }
         session = self.live[uid] = Session(sid, uid, chat_id, self.db.user(uid)["lang"], context)
         session.history.append({"role": "user", "content": opening})
@@ -173,11 +211,19 @@ class Service:
             text = self.from_stash(session)
         if self.db.count_reply() == self.config.total_limit:
             await self.tell_admins("limit_alert", limit=self.config.total_limit)
-        text = text.replace("**", "")[:4000]
         session.history.append({"role": "assistant", "content": text})
+        text, session.options, meme = unpack(text)
+        session.text = text[:4000] or "👇"
+        session.since_meme += 1
+        if session.since_meme <= MEME_GAP or meme not in ("win", "fail", "wow"):
+            meme = None
         await self.drop_keyboard(session.chat_id, session.keyboard_message)
         session.keyboard_message = None
-        sent = await self.bot.send_message(session.chat_id, text, reply_markup=t.session_kb(session.lang, session.id))
+        keyboard = t.session_kb(session.lang, session.id, session.options, len(session.history))
+        sent = await self.send(session.chat_id, session.text, keyboard, meme, session.lang)
+        if meme:
+            session.since_meme = 0
+        session.is_photo = bool(sent.photo)
         session.keyboard_message = sent.message_id
         session.last_seen = time.monotonic()
 
@@ -234,12 +280,27 @@ async def edit_text(call: CallbackQuery, text: str, keyboard=None) -> None:
         await call.message.answer(text, reply_markup=keyboard)
 
 
-async def ask_consent(message: Message, service: Service, lang: str, person: int, code: str = "") -> None:
+async def ask_consent(message: Message, service: Service, lang: str, person: int, code: str = "",
+                      meme: str | None = None) -> None:
     if not service.may_join(person, code):
         await message.answer(tr(lang, "invite_only"))
         return
     provider = locales.TEXTS[lang]["providers"][service.config.provider]
-    await message.answer(tr(lang, "consent", provider=provider), reply_markup=t.consent_kb(lang, code))
+    await service.send(person, tr(lang, "consent", provider=provider), t.consent_kb(lang, code), meme, lang)
+
+
+async def ask_mood(chat_id: int, service: Service, lang: str) -> None:
+    meme = "bored" if random.random() < 0.4 else None  # not every time, or the joke gets old
+    await service.send(chat_id, tr(lang, "pick_mood"), t.mood_kb(lang, service.config.streaks), meme, lang)
+
+
+async def send_hook(chat_id: int, service: Service, lang: str, number: int, turn: int) -> None:
+    await service.send(chat_id, hook_text(lang, number), t.hook_kb(number, turn))
+
+
+def hook_text(lang: str, number: int) -> str:
+    options = "\n".join(f"{n}. {text}" for n, text in enumerate(HOOKS[number][lang]["options"], 1))
+    return tr(lang, "hook", options=options)
 
 
 # --- commands ---
@@ -248,13 +309,14 @@ async def ask_consent(message: Message, service: Service, lang: str, person: int
 async def cmd_start(message: Message, command: CommandObject, service: Service):
     lang, code = service.lang(message), command.args or ""
     if service.db.has_consent(_uid(service, message)):
-        await message.answer(tr(lang, "ready"), reply_markup=t.menu(lang))
+        await message.answer("👋", reply_markup=t.menu(lang))  # brings the button back after a cleared chat
+        await ask_mood(message.chat.id, service, lang)
     elif not service.may_join(message.from_user.id, code):
         await message.answer(tr(lang, "invite_only"))
     else:
         # The code travels in the buttons: nothing is saved before consent.
         code = code if code == service.config.invite_code else ""
-        await message.answer(locales.CHOOSE, reply_markup=t.language_kb(code))
+        await ask_consent(message, service, lang, message.from_user.id, code, "hi")
 
 
 @router.message(Command("language"))
@@ -351,9 +413,45 @@ async def on_consent(call: CallbackQuery, service: Service):
         service.db.give_consent(uid, lang)
         service.db.event(uid, "consent", value=lang)
     lang = service.lang(call)
-    await call.message.answer(
-        tr(lang, "pick_interests"), reply_markup=t.interests_kb(lang, service.db.interests(uid))
-    )
+    await call.message.answer(tr(lang, "ready"), reply_markup=t.menu(lang))
+    await send_hook(call.from_user.id, service, lang, random.randrange(len(HOOKS)), 1)
+
+
+@router.callback_query(F.data.startswith("hook:"))
+async def on_hook(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid, lang = _uid(service, call), service.lang(call)
+    number, turn, choice = (int(x) for x in call.data.split(":")[1:])
+    if number >= len(HOOKS) or not service.db.has_consent(uid) or service.locks[uid].locked():
+        return
+    async with service.locks[uid]:
+        hook = HOOKS[number]
+        right = choice == hook["lie"]
+        await service.show_choice(call.from_user.id, call.message.message_id, hook_text(lang, number), str(choice), False)
+        service.db.event(uid, "hook", value="right" if right else "wrong")
+        text = tr(lang, "hook_right" if right else "hook_wrong", lie=hook["lie"], why=hook[lang]["why"])
+        meme = ("win" if right else "fail") if turn == 1 else None
+        await service.send(call.from_user.id, text, t.hook_next_kb(lang, number, turn, turn >= HOOK_ROUNDS), meme, lang)
+
+
+@router.callback_query(F.data.startswith("more:"))
+async def on_more(call: CallbackQuery, service: Service):
+    await call.answer()
+    if not service.db.has_consent(_uid(service, call)):
+        return
+    number, turn = (int(x) for x in call.data.split(":")[1:])
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    await send_hook(call.from_user.id, service, service.lang(call), (number + 1) % len(HOOKS), turn + 1)
+
+
+@router.callback_query(F.data == "interests")
+async def on_interests(call: CallbackQuery, service: Service):
+    await call.answer()
+    uid, lang = _uid(service, call), service.lang(call)
+    if service.db.has_consent(uid):
+        await call.message.answer(
+            tr(lang, "pick_interests"), reply_markup=t.interests_kb(lang, service.db.interests(uid))
+        )
 
 
 @router.callback_query(F.data.startswith("int:"))
@@ -378,7 +476,9 @@ async def on_interests_done(call: CallbackQuery, service: Service):
     await call.answer()
     await service.drop_keyboard(call.from_user.id, call.message.message_id)
     lang = service.lang(call)
-    await call.message.answer(tr(lang, "ready"), reply_markup=t.menu(lang))
+    await call.message.answer(tr(lang, "interests_saved"), reply_markup=t.menu(lang))
+    if service.db.has_consent(uid := _uid(service, call)) and uid not in service.live:
+        await ask_mood(call.from_user.id, service, lang)
 
 
 @router.callback_query(F.data.startswith("del:"))
@@ -401,24 +501,24 @@ async def on_bored(message: Message, service: Service):
     lang = service.lang(message)
     if not service.db.has_consent(_uid(service, message)):
         return await ask_consent(message, service, lang, message.from_user.id)
-    await message.answer(tr(lang, "pick_mood"), reply_markup=t.mood_kb(lang, service.config.streaks))
+    await ask_mood(message.chat.id, service, lang)
 
 
-@router.callback_query(F.data.startswith("mood:"))
+@router.callback_query(F.data == "moods")
+async def on_moods(call: CallbackQuery, service: Service):
+    await call.answer()
+    await service.drop_keyboard(call.from_user.id, call.message.message_id)
+    if service.db.has_consent(_uid(service, call)):
+        await ask_mood(call.from_user.id, service, service.lang(call))
+
+
+@router.callback_query(F.data.startswith(("mood:", "time:")))  # "time:" is on buttons sent by older versions
 async def on_mood(call: CallbackQuery, service: Service):
     await call.answer()
-    mood, lang = call.data.split(":")[1], service.lang(call)
-    if mood in t.MOODS:
-        label = locales.TEXTS[lang]["moods"][mood]
-        await edit_text(call, f"{label}\n\n{tr(lang, 'pick_time')}", t.time_kb(lang, mood))
-
-
-@router.callback_query(F.data.startswith("time:"))
-async def on_time(call: CallbackQuery, service: Service):
-    await call.answer()
-    _, mood, minutes = call.data.split(":")
-    uid = _uid(service, call)
-    if mood not in t.MOODS or minutes not in t.TIMES:
+    uid, mood = _uid(service, call), call.data.split(":")[1]
+    if mood == "any":
+        mood = random.choice(list(t.MOODS))
+    if mood not in t.MOODS:
         return
     if not service.db.has_consent(uid):
         return await ask_consent(call.message, service, service.lang(call), call.from_user.id)
@@ -428,9 +528,35 @@ async def on_time(call: CallbackQuery, service: Service):
         await service.drop_keyboard(call.from_user.id, call.message.message_id)
         if limit := service.limit_reached(uid):
             return await call.message.answer(tr(service.lang(call), limit))
-        session = await service.start(
-            uid, call.from_user.id, "I'm bored. Offer me three options.", mood, minutes
+        await service.answer(
+            await service.start(uid, call.from_user.id, "I'm bored. Offer me three options.", mood)
         )
+
+
+@router.callback_query(F.data.startswith("pick:"))
+async def on_pick(call: CallbackQuery, service: Service):
+    """An answer button. It counts as a message, the same as typing the answer."""
+    await call.answer()
+    uid = _uid(service, call)
+    sid, turn, index = (int(x) for x in call.data.split(":")[1:])
+    if service.locks[uid].locked():
+        return
+    async with service.locks[uid]:
+        session = service.live.get(uid)
+        if not session or session.id != sid:
+            await service.drop_keyboard(call.from_user.id, call.message.message_id)
+            lang = service.lang(call)
+            return await call.message.answer(tr(lang, "session_over"), reply_markup=t.menu(lang))
+        if turn != len(session.history) or index >= len(session.options):
+            return  # a button from an earlier message
+        if limit := service.limit_reached(uid):
+            return await call.message.answer(tr(session.lang, limit))
+        choice = session.options[index]
+        await service.show_choice(session.chat_id, call.message.message_id, session.text, choice, session.is_photo)
+        session.keyboard_message = None
+        session.history.append({"role": "user", "content": choice})
+        session.messages += 1
+        service.db.count_message(uid, sid)
         await service.answer(session)
 
 
@@ -515,7 +641,15 @@ async def on_rate(call: CallbackQuery, service: Service):
     if int(rating) <= 3:
         await call.message.answer(tr(lang, "ask_reason"), reply_markup=t.reasons_kb(lang, int(sid)))
     else:
-        await call.message.answer(tr(lang, "ask_replaced"), reply_markup=t.replaced_kb(lang, int(sid)))
+        await ask_last(call, service, lang, int(sid))
+
+
+async def ask_last(call: CallbackQuery, service: Service, lang: str, sid: int) -> None:
+    """One closing question: the first time whether they would come back, later whether it replaced scrolling."""
+    if service.db.asked_would_return(_uid(service, call)):
+        await call.message.answer(tr(lang, "ask_replaced"), reply_markup=t.replaced_kb(lang, sid))
+    else:
+        await call.message.answer(tr(lang, "ask_again"), reply_markup=t.again_kb(lang, sid))
 
 
 @router.callback_query(F.data.startswith("why:"))
@@ -528,7 +662,7 @@ async def on_reason(call: CallbackQuery, service: Service):
         return
     service.db.set_low_reason(uid, int(sid), reason)
     await service.drop_keyboard(call.from_user.id, call.message.message_id)
-    await call.message.answer(tr(lang, "ask_replaced"), reply_markup=t.replaced_kb(lang, int(sid)))
+    await ask_last(call, service, lang, int(sid))
 
 
 @router.callback_query(F.data.startswith("repl:"))
@@ -540,18 +674,36 @@ async def on_replaced(call: CallbackQuery, service: Service):
     if not row or row["replaced_scrolling"] is not None or answer not in t.REPLACED:
         return
     service.db.set_replaced(uid, int(sid), answer)
+    await say_thanks(call, service, uid)
+
+
+@router.callback_query(F.data.startswith("again:"))
+async def on_again(call: CallbackQuery, service: Service):
+    await call.answer()
+    _, sid, answer = call.data.split(":")
+    uid = _uid(service, call)
+    row = service.db.session(int(sid), uid)
+    if not row or answer not in t.AGAIN or service.db.asked_would_return(uid):
+        return
+    service.db.set_would_return(uid, int(sid), answer)
+    await say_thanks(call, service, uid)
+
+
+async def say_thanks(call: CallbackQuery, service: Service, uid: str) -> None:
     await service.drop_keyboard(call.from_user.id, call.message.message_id)
     lang = service.lang(call)
     text = tr(lang, "thanks")
+    meme = "bye" if random.random() < 0.5 else None
     if not service.config.streaks:
-        return await call.message.answer(text, reply_markup=t.menu(lang))
+        await service.send(call.from_user.id, text, t.menu(lang), meme, lang)
+        return
     progress = service.db.progress(uid)
     days = progress["streak"]
     text += "\n\n" + (tr(lang, "streak", days=days) if days >= 2 else tr(lang, "streak_first"))
     if badges := service.new_badges(uid, progress):
         names = locales.TEXTS[lang]["badges"]
         text += "\n\n" + tr(lang, "new_badge", badges="\n".join(names[b] for b in badges))
-    await call.message.answer(text, reply_markup=t.menu(lang))
+    await service.send(call.from_user.id, text, t.menu(lang), meme, lang)
     if "first" in badges and not service.db.reminder_on(uid):  # offered once
         await call.message.answer(
             tr(lang, "remind_offer", hour=service.config.remind_hour), reply_markup=t.remind_kb(lang, False)
